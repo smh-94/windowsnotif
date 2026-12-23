@@ -8,6 +8,18 @@ jobs:
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications" /v ToastEnabled /t REG_DWORD /d 1 /f
+          reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement" /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f
+          Get-Process | Where-Object { $_.Name -match 'WWAHost|CloudExperienceHost|OOBE|SystemPropert' } | ForEach-Object { "STATE kill $($_.Name)"; Stop-Process $_ -Force -ErrorAction Continue }
+          Get-Service Wpn* | ForEach-Object { "STATE svc $($_.Name) $($_.Status) $($_.StartType)"; Start-Service $_.Name -ErrorAction Continue }
+          Stop-Process -Name explorer -Force -ErrorAction Continue
+          Start-Sleep 10
+          if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer }
+          Start-Sleep 15
+          Get-Process | Where-Object { $_.Name -match 'ShellExp|ShellHost|explorer|OOBE|CloudExp' } | ForEach-Object { "STATE proc $($_.Name)" }
+          exit 0
       - shell: cmd
         run: |
           set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
