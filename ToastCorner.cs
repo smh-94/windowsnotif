@@ -54,7 +54,6 @@ static class Program
     static volatile ToastPicture picture; // latest copy of the notification's contents
     static GlassToast[] glassToasts; // created in Main, after the DPI setup
     static bool toastHidden; // the real notification is nearly invisible while our glass copy shows
-    static bool glassFailed; // this notification couldn't be copied, so show the real one
     static int lastGlass;    // when glass was last on screen
     static int scanning; // 1 while a background scan of the notification is running
     static int lastScan;
@@ -133,6 +132,13 @@ static class Program
                 if (AutoUpdate) CheckForUpdates(false);
             };
             updateTimer.Start();
+
+            // The first UI Automation call is slow, so get it over with before a notification needs it
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { AutomationElement.RootElement.FindFirst(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
+                catch (Exception) { }
+            });
 
             HandleExistingToast();
             if (Array.IndexOf(args, "/tray") < 0) ShowSettings();
@@ -255,7 +261,6 @@ static class Program
         {
             closeButtons = new Rectangle[0];
             picture = null;
-            glassFailed = false;
             lastGlass = Environment.TickCount;
             SetToastHidden(Glass && GlassToast.Supported);
             lastScan = Environment.TickCount - 1000;
@@ -305,7 +310,7 @@ static class Program
     static void UpdateGlassToasts()
     {
         ToastPicture current = picture;
-        if (!Glass || !GlassToast.Supported || glassFailed)
+        if (!Glass || !GlassToast.Supported)
         {
             HideGlass();
             SetToastHidden(false);
@@ -325,7 +330,7 @@ static class Program
             lastGlass = now;
             SetToastHidden(true);
         }
-        else if (now - lastGlass > 800) glassFailed = true; // give up and show the real one
+        else if (now - lastGlass > 1000) SetToastHidden(false); // no copy yet: show the real one meanwhile
     }
 
     static void HideGlass()
@@ -754,6 +759,7 @@ class GlassToast : Form
         float backLight = Light(back), range = backLight < 128 ? 255 - backLight : backLight;
         int ink = dark ? 0xFFFFFF : 0x14161C;
         int[] result = new int[card.Pixels.Length];
+        bool[] inIcon = FindIcons(card.Pixels, back, width);
 
         for (int i = 0; i < result.Length; i++)
         {
@@ -761,9 +767,7 @@ class GlassToast : Form
             int difference = ToastPicture.Difference(p, back);
             if (difference <= 4) continue;
 
-            int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
-            bool colorful = Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 24;
-            bool keep = colorful;
+            bool keep = inIcon[i] || IsColorful(p);
             foreach (Rectangle image in card.Images)
                 if (image.Contains(i % width, i / width)) keep = true;
 
@@ -787,6 +791,42 @@ class GlassToast : Form
         Marshal.Copy(result, 0, data.Scan0, result.Length);
         image32.UnlockBits(data);
         return image32;
+    }
+
+    // Marks connected shapes that are largely colored, so the white parts of an
+    // icon aren't mistaken for text.
+    static bool[] FindIcons(int[] pixels, int back, int width)
+    {
+        bool[] icon = new bool[pixels.Length], seen = new bool[pixels.Length];
+        List<int> shape = new List<int>();
+        for (int start = 0; start < pixels.Length; start++)
+        {
+            if (seen[start] || ToastPicture.Difference(pixels[start], back) <= 12) continue;
+            shape.Clear();
+            shape.Add(start);
+            seen[start] = true;
+            int colored = 0;
+            for (int n = 0; n < shape.Count; n++)
+            {
+                int at = shape[n], x = at % width;
+                if (IsColorful(pixels[at])) colored++;
+                foreach (int next in new int[] { x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width })
+                {
+                    if (next < 0 || next >= pixels.Length || seen[next]) continue;
+                    if (ToastPicture.Difference(pixels[next], back) <= 12) continue;
+                    seen[next] = true;
+                    shape.Add(next);
+                }
+            }
+            if (colored * 4 > shape.Count) foreach (int at in shape) icon[at] = true;
+        }
+        return icon;
+    }
+
+    static bool IsColorful(int p)
+    {
+        int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+        return Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 24;
     }
 
     static float Light(int p)
