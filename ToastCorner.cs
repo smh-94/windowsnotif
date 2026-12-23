@@ -669,6 +669,8 @@ class GlassToast : Form
         AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = false;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        // A layered window needs its opacity set before it can be left out of captures
+        SetLayeredWindowAttributes(Handle, 0, 0, 2);
         if (!SetWindowDisplayAffinity(Handle, 0x11)) Supported = false; // WDA_EXCLUDEFROMCAPTURE
     }
 
