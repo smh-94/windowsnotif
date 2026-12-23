@@ -2,17 +2,19 @@
 
 A small Windows tray app that moves notification pop-ups to the corner you choose, and redraws them on liquid glass.
 
-![A notification redrawn on refracting glass](notification.png)
+![A glass notification during its orange arrival glow, and expanded to show the whole message](notification.png)
 
 ![The settings window over two different backgrounds](preview.png)
 
-> **Status:** beta. Moving, glass, click-through and the X were checked with real notifications on Windows Server 2022, which uses the Windows 10 notification design. Windows 11 notifications still need testing. The settings window image is a rendered preview.
+> **Status:** beta. Checked with real notifications on Windows 11 and on Windows Server 2022, which uses the Windows 10 notification design. The notification images are real captures from Windows 11. The settings window image is a rendered preview.
 
 ## Features
 
 - Show notifications in any corner, with an adjustable distance from the edges
 - Redraw notifications on liquid glass that bends and blurs what's behind it, live
 - Set how clear or cloudy the glass is, or turn it off and just make notifications translucent
+- Expand a long notification with the arrow in its bottom right corner to read the whole message
+- Flash a soft orange glow around the edges when a notification arrives
 - Click through notifications to what's underneath, except on the X
 - Preview changes with a test notification as you make them
 - Start with Windows
@@ -35,15 +37,23 @@ Closing the settings window keeps the app in the tray. Double-click the tray ico
 | Position | Corner where notifications appear | Top right |
 | Side distance | Gap from the left or right edge, 0-300 px | 0 px |
 | Top/bottom distance | Gap from the top or bottom edge, 0-300 px | 0 px |
-| Notification opacity | How cloudy the notification glass is, or how solid notifications are with glass off, 30-100% | 80% |
+| Notification opacity | How solid notifications are, 30-100% | 100% |
+| Notification frost | How cloudy the notification glass is, 10-90% | 45% |
 | Window frost | How cloudy the settings window's glass is, 20-90% | 55% |
 | Liquid glass notifications | Redraws notifications on refracting glass | On |
+| Orange glow on arrival | Two soft flashes around the edges, then a fade. Needs liquid glass | On |
 | Click through, except the X | Clicks pass to whatever is under the notification | On |
 | Preview changes as you make them | Shows a test notification when you adjust how notifications look or behave | On |
 | Start with Windows | Opens in the tray when you sign in | Off |
 | Check for updates daily | Looks for a new release | On |
 
 Settings are saved for the current user in the registry, under `HKCU\Software\ToastCorner`.
+
+## Expanding a notification
+
+When a message is cut short, an arrow appears in the bottom right corner of the glass. Click it to open the whole message, which stays on screen until you close it with the X. Click the arrow again to shrink it, and it closes by itself after a few seconds. New notifications stack next to it.
+
+Opening a message dismisses the original notification, so buttons such as Reply aren't available in the expanded view.
 
 ## Updates
 
@@ -62,6 +72,7 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 - **Click-through:** the notification gets the `WS_EX_TRANSPARENT` style, which is removed while the mouse is over the X. UI Automation finds the X.
 - **Glass:** the app captures the screen behind the window, blurs it, bends it around the rim and tints it, many times a second. Nothing captured is saved or sent anywhere.
 - **Notification glass:** `PrintWindow` copies the notification's contents, and the app redraws the text and icons on glass. The real notification stays on top, nearly invisible, so the X still works. If the contents can't be copied, the real notification is shown instead.
+- **Expanding:** UI Automation gives the full text of the message, even when the notification cuts it short.
 
 ## Project files
 
@@ -78,5 +89,5 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 - Click-through also blocks Reply and other notification buttons.
 - Apps that draw their own pop-ups are not affected.
 - The settings window and glass notifications don't appear in screenshots or screen shares, because they are excluded from screen capture.
-- Notification glass needs Windows 10 version 2004 or later.
+- Notification glass, the arrow and the glow need Windows 10 version 2004 or later.
 - If the app is force-closed while a notification is showing, notifications can stay invisible until it is started again.

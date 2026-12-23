@@ -14,7 +14,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 // Raise this for each release, then push a matching tag such as v1.0.0
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
 
 static class Program
 {
@@ -32,13 +32,15 @@ static class Program
     public static string Corner = "Top right";
     public static bool ClickThrough = true;
     public static bool Glass = true; // redraw notifications on refracting glass
-    public static int Opacity = 80;  // notification opacity, or how cloudy its glass is, percent
+    public static int Opacity = 100; // notification opacity, percent
+    public static int ToastFrost = 45; // how cloudy the notification glass is, percent
     public static int Frost = 55;    // how cloudy the settings window's glass is, percent
     public static int OffsetX = 0;   // pixels in from the side edge
     public static int OffsetY = 0;   // pixels in from the top or bottom edge
 
     public static bool AutoUpdate = true; // look for a new version at startup and once a day
 
+    public static bool Glow = true;       // flash an orange glow when a notification arrives
     public static bool Preview = true;    // show a test notification when a setting changes
 
     static readonly System.Windows.Forms.Timer previewTimer = new System.Windows.Forms.Timer();
@@ -53,6 +55,8 @@ static class Program
     static volatile Rectangle[] closeButtons = new Rectangle[0];
     static volatile ToastPicture picture; // latest copy of the notification's contents
     static GlassToast[] glassToasts; // created in Main, after the DPI setup
+    static GlassToast openToast; // the notification the user expanded, if any
+    static int openedAt;
     static bool toastHidden; // the real notification is nearly invisible while our glass copy shows
     static int lastGlass;    // when glass was last on screen
     static int scanning; // 1 while a background scan of the notification is running
@@ -87,6 +91,7 @@ static class Program
             mouseTimer.Tick += delegate { WatchToast(); };
 
             glassToasts = new GlassToast[] { new GlassToast(), new GlassToast(), new GlassToast() };
+            openToast = new GlassToast();
             // Never leave the real notification hidden if the app crashes
             AppDomain.CurrentDomain.UnhandledException += delegate { RestoreToast(); };
             settings = new SettingsForm();
@@ -150,6 +155,7 @@ static class Program
             updateTimer.Stop();
             mouseTimer.Stop();
             HideGlass();
+            openToast.HideCard();
             RestoreToast();
             tray.Dispose();
         }
@@ -165,7 +171,9 @@ static class Program
 
     public static void SendTest()
     {
-        tray.ShowBalloonTip(5000, AppName, "This should appear at: " + Corner, ToolTipIcon.Info);
+        tray.ShowBalloonTip(5000, AppName, "This should appear at: " + Corner + ". It is long on purpose, so you can try the arrow "
+            + "in the bottom right corner. Clicking the arrow opens the whole message and keeps it on screen until you close it "
+            + "with the X.", ToolTipIcon.Info);
     }
 
     // Shows a test notification once the user stops adjusting. If one is already
@@ -286,7 +294,8 @@ static class Program
         // The work area excludes the taskbar
         RECT area = monitor.rcWork;
         int x = Corner.EndsWith("left") ? area.Left + OffsetX : area.Right - (win.Right - win.Left) - OffsetX;
-        int y = Corner.StartsWith("Top") ? area.Top + OffsetY : area.Bottom - (win.Bottom - win.Top) - OffsetY;
+        int inset = OffsetY + (openToast.Visible ? openToast.CardHeight : 0); // stack past an expanded one
+        int y = Corner.StartsWith("Top") ? area.Top + inset : area.Bottom - (win.Bottom - win.Top) - inset;
         if (x == win.Left && y == win.Top) return;
 
         // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
@@ -297,20 +306,47 @@ static class Program
 
     static void WatchToast()
     {
+        if (openToast.Visible) openToast.UpdateOpen(ToastFrost / 100f, Opacity);
+
         if (!(ClickThrough || Glass) || !IsOnScreen(toast))
         {
-            mouseTimer.Stop();
             HideGlass();
             SetToastHidden(false);
+            TrackMouse(Cursor.Position);
+            if (!openToast.Visible) mouseTimer.Stop();
             return;
         }
 
         if (Environment.TickCount - lastScan > 100) ScanToast(toast);
 
-        // Take clicks only while the mouse is over an X
-        if (ClickThrough) SetClickThrough(toast, !IsOverCloseButton(Cursor.Position));
-
+        // Take clicks only while the mouse is over an X. The arrow is on our glass,
+        // below the real notification, so clicks have to pass through to it.
+        Point mouse = Cursor.Position;
+        bool overArrow = TrackMouse(mouse);
+        SetClickThrough(toast, overArrow || (ClickThrough && !IsOverCloseButton(mouse)));
         UpdateGlassToasts();
+    }
+
+    // Lets our glass take clicks only on its own buttons. True if the mouse is over one.
+    static bool TrackMouse(Point mouse)
+    {
+        bool over = openToast.TrackMouse(mouse);
+        foreach (GlassToast glass in glassToasts) over |= glass.TrackMouse(mouse);
+        return over;
+    }
+
+    // Moves a notification onto its own taller glass and dismisses the original.
+    public static void OpenToast(ToastPicture.Card card)
+    {
+        HideGlass();
+        openedAt = Environment.TickCount;
+        openToast.Open(card, Corner.StartsWith("Top"));
+        IntPtr hwnd = toast;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try { ToastPicture.Dismiss(AutomationElement.FromHandle(hwnd), card); }
+            catch (Exception) { } // it already closed by itself
+        });
     }
 
     static void UpdateGlassToasts()
@@ -323,14 +359,16 @@ static class Program
             return;
         }
 
+        int now = Environment.TickCount;
         int count = current == null ? 0 : Math.Min(current.Cards.Length, glassToasts.Length);
         for (int i = 0; i < glassToasts.Length; i++)
         {
-            if (i < count) glassToasts[i].ShowCard(current, i, Opacity / 100f * 0.6f);
+            // The original of a just-expanded notification takes a moment to go away
+            bool leaving = i < count && openToast.Visible && now - openedAt < 1500 && current.Cards[i].Key == openToast.Key;
+            if (i < count && !leaving) glassToasts[i].ShowCard(current.Cards[i], ToastFrost / 100f, Opacity);
             else glassToasts[i].HideCard();
         }
 
-        int now = Environment.TickCount;
         if (count > 0)
         {
             lastGlass = now;
@@ -450,8 +488,10 @@ static class Program
             if (Array.IndexOf(Corners, saved) >= 0) Corner = saved;
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
             AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
+            Glow = (key.GetValue("Glow") as string) != "0";
             Preview = (key.GetValue("Preview") as string) != "0";
-            Opacity = ReadNumber(key, "Opacity", 80, 30, 100);
+            Opacity = ReadNumber(key, "ToastOpacity", 100, 30, 100);
+            ToastFrost = ReadNumber(key, "ToastFrost", 45, 10, 90);
             Frost = ReadNumber(key, "Frost", 55, 20, 90);
             Glass = (key.GetValue("Glass") as string) != "0";
             OffsetX = ReadNumber(key, "OffsetX", 0, 0, 300);
@@ -473,8 +513,10 @@ static class Program
             key.SetValue("Corner", Corner);
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
             key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
+            key.SetValue("Glow", Glow ? "1" : "0");
             key.SetValue("Preview", Preview ? "1" : "0");
-            key.SetValue("Opacity", Opacity.ToString());
+            key.SetValue("ToastOpacity", Opacity.ToString());
+            key.SetValue("ToastFrost", ToastFrost.ToString());
             key.SetValue("Frost", Frost.ToString());
             key.SetValue("Glass", Glass ? "1" : "0");
             key.SetValue("OffsetX", OffsetX.ToString());
@@ -556,7 +598,29 @@ class ToastPicture
     {
         public Rectangle Bounds; // on screen
         public int[] Pixels;
-        public List<Rectangle> Images = new List<Rectangle>(); // relative to the card
+        // Everything below is relative to the card
+        public List<Rectangle> Images = new List<Rectangle>();
+        public List<Text> Texts = new List<Text>(); // title and message, top to bottom
+        public Rectangle Close;
+        public bool HasButtons; // such as Reply, below the text
+
+        // Identifies the notification between scans
+        public string Key
+        {
+            get
+            {
+                string key = "";
+                foreach (Text text in Texts) key += text.Value + "\n";
+                return key;
+            }
+        }
+    }
+
+    public class Text
+    {
+        public Rectangle Area;
+        public string Value; // the whole text, even if the notification cuts it short
+        public bool IsTitle;
     }
 
     public Card[] Cards;
@@ -576,12 +640,7 @@ class ToastPicture
             Card card = new Card();
             card.Bounds = Rectangle.Intersect(Bounds(element), window);
             if (card.Bounds.Width < 40 || card.Bounds.Height < 30) continue;
-            foreach (AutomationElement image in Find(element, AutomationElement.ControlTypeProperty, ControlType.Image))
-            {
-                Rectangle b = Bounds(image);
-                b.Offset(-card.Bounds.X, -card.Bounds.Y);
-                card.Images.Add(b);
-            }
+            ReadParts(element, card);
             cards.Add(card);
         }
         if (cards.Count == 0) return null;
@@ -611,6 +670,46 @@ class ToastPicture
         ToastPicture result = new ToastPicture();
         result.Cards = cards.ToArray();
         return result;
+    }
+
+    static void ReadParts(AutomationElement element, Card card)
+    {
+        List<Rectangle> buttons = new List<Rectangle>();
+        foreach (AutomationElement part in element.FindAll(TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition))
+        {
+            Rectangle area = Bounds(part);
+            if (area.IsEmpty) continue;
+            area.Offset(-card.Bounds.X, -card.Bounds.Y);
+            ControlType type = part.Current.ControlType;
+            string id = part.Current.AutomationId;
+
+            if (type == ControlType.Image) card.Images.Add(area);
+            else if (id == "DismissButton") card.Close = area;
+            else if (type == ControlType.Button) buttons.Add(area);
+            else if (type == ControlType.Text && id.Contains("Text"))
+            {
+                Text text = new Text();
+                text.Area = area;
+                text.Value = part.Current.Name;
+                text.IsTitle = id.StartsWith("Title");
+                card.Texts.Add(text);
+            }
+        }
+        card.Texts.Sort(delegate(Text a, Text b) { return a.Area.Y.CompareTo(b.Area.Y); });
+        if (card.Texts.Count == 0) return;
+        int bottom = card.Texts[card.Texts.Count - 1].Area.Bottom;
+        foreach (Rectangle button in buttons) if (button.Top >= bottom - 4) card.HasButtons = true;
+    }
+
+    // Presses the X of the notification that the card was copied from.
+    public static void Dismiss(AutomationElement root, Card card)
+    {
+        foreach (AutomationElement button in Find(root, AutomationElement.AutomationIdProperty, "DismissButton"))
+        {
+            Rectangle area = Bounds(button);
+            area.Offset(-card.Bounds.X, -card.Bounds.Y);
+            if (area == card.Close) ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        }
     }
 
     // The card must be mostly one flat color with something drawn on it.
@@ -654,8 +753,9 @@ class ToastPicture
     }
 }
 
-// Draws one notification on glass. Clicks fall through to the real notification,
-// which sits on top, nearly invisible.
+// Draws one notification on glass. The real notification sits on top, nearly
+// invisible, and still handles its own X. If the text is cut short, an arrow opens
+// the whole message in a separate GlassToast that outlives the original.
 class GlassToast : Form
 {
     [DllImport("user32.dll")]
@@ -669,8 +769,17 @@ class GlassToast : Form
     GlassLens lens;
     Bitmap behind, content;
     ToastPicture.Card card;
+    bool isOpen, isTall; // isOpen: detached from the real notification; isTall: showing the whole message
+    bool growsDown;
+    int raisedAt;
+    int glowStart; // when the arrival glow began
+    string glowKey; // the notification it was for
+    int shortSince; // when an open notification was collapsed again
+    Rectangle arrow; // relative to the card, empty if there is nothing more to read
+    readonly float scale;
+    readonly Font bodyFont, titleFont;
     bool contentIsDark;
-    int margin; // room around the card for its shadow
+    int margin; // room around the card for its shadow and glow
     int alpha;
 
     public GlassToast()
@@ -679,6 +788,11 @@ class GlassToast : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = false;
+        Cursor = Cursors.Hand;
+        using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
+        margin = (int)(28 * scale);
+        bodyFont = new Font("Segoe UI", 14 * scale, GraphicsUnit.Pixel);
+        titleFont = new Font("Segoe UI", 14 * scale, FontStyle.Bold, GraphicsUnit.Pixel);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         // A layered window needs its opacity set before it can be left out of captures
         SetLayeredWindowAttributes(Handle, 0, 0, 2);
@@ -698,19 +812,208 @@ class GlassToast : Form
         }
     }
 
-    // Called about 40 times a second while the notification is up.
-    public void ShowCard(ToastPicture picture, int index, float frost)
-    {
-        ToastPicture.Card next = picture.Cards[index];
-        float scale;
-        using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
-        margin = (int)(14 * scale);
-        Rectangle area = Rectangle.Inflate(next.Bounds, margin, margin);
+    [DllImport("user32.dll")]
+    static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")]
+    static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    public string Key { get { return card == null ? null : card.Key; } }
+    public int CardHeight { get { return Height - 2 * margin; } }
+
+    // Called about 40 times a second while the notification is up.
+    public void ShowCard(ToastPicture.Card next, float frost, int opacity)
+    {
+        if (next.Key != glowKey)
+        {
+            glowKey = next.Key;
+            glowStart = Environment.TickCount;
+        }
+        Present(next, next.Bounds, frost, opacity);
+    }
+
+    // Two flashes, the second fading out slowly.
+    float GlowLevel()
+    {
+        if (isOpen || !Program.Glow) return 0;
+        int t = Environment.TickCount - glowStart;
+        if (t < 600) return Pulse(t / 600f);
+        if (t < 900) return Pulse((t - 600) / 600f);
+        if (t < 2400) { float left = 1 - (t - 900) / 1500f; return left * left; }
+        return 0;
+    }
+
+    static float Pulse(float x)
+    {
+        float wave = (float)Math.Sin(Math.PI * x);
+        return wave * wave;
+    }
+
+    // ---- Expanding ----
+
+    public void Open(ToastPicture.Card source, bool down)
+    {
+        isOpen = isTall = true;
+        growsDown = down;
+        card = source;
+        ResetContent();
+        // It replaces glass that is already visible, so don't fade in
+        alpha = 255 * Program.Opacity / 100;
+        SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
+        UpdateOpen(Program.ToastFrost / 100f, Program.Opacity);
+    }
+
+    public void UpdateOpen(float frost, int opacity)
+    {
+        if (!isTall && Environment.TickCount - shortSince > 5000) { HideCard(); return; }
+        Rectangle area = card.Bounds;
+        if (isTall)
+        {
+            int height = Math.Min(TallHeight(card), Screen.FromRectangle(area).WorkingArea.Height * 8 / 10);
+            if (!growsDown) area.Y -= height - area.Height;
+            area.Height = height;
+        }
+        Present(card, area, frost, opacity);
+    }
+
+    public bool TrackMouse(Point mouse)
+    {
+        if (!Visible || card == null) return false;
+        const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20;
+        mouse.Offset(-Left, -Top);
+        bool over = ButtonArea(arrow).Contains(mouse) || (isOpen && ButtonArea(card.Close).Contains(mouse));
+        int style = GetWindowLong(Handle, GWL_EXSTYLE);
+        int wanted = over ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT;
+        if (wanted != style) SetWindowLong(Handle, GWL_EXSTYLE, wanted);
+        return over;
+    }
+
+    // From card coordinates to this window's, with a little slack
+    Rectangle ButtonArea(Rectangle button)
+    {
+        if (button.IsEmpty) return button;
+        button.Offset(margin, margin);
+        return Rectangle.Inflate(button, (int)(4 * scale), (int)(4 * scale));
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left || card == null) return;
+        if (isOpen && ButtonArea(card.Close).Contains(e.Location)) HideCard();
+        else if (!ButtonArea(arrow).Contains(e.Location)) return;
+        else if (!isOpen) Program.OpenToast(card);
+        else
+        {
+            isTall = !isTall;
+            shortSince = Environment.TickCount;
+            ResetContent();
+        }
+    }
+
+    int TallHeight(ToastPicture.Card source)
+    {
+        if (source.Texts.Count == 0) return source.Bounds.Height;
+        float y = source.Texts[0].Area.Y;
+        foreach (ToastPicture.Text text in source.Texts) y += TextHeight(text) + 2 * scale;
+        return Math.Max(source.Bounds.Height, (int)(y + 40 * scale)); // room for the arrow
+    }
+
+    float TextHeight(ToastPicture.Text text)
+    {
+        using (Graphics g = CreateGraphics())
+            return g.MeasureString(text.Value, text.IsTitle ? titleFont : bodyFont,
+                new SizeF(text.Area.Width, 10000), StringFormat.GenericTypographic).Height;
+    }
+
+    Rectangle FindArrow(ToastPicture.Card source, int height)
+    {
+        bool cutShort = false;
+        foreach (ToastPicture.Text text in source.Texts)
+            if (TextHeight(text) > text.Area.Height + 9 * scale) cutShort = true;
+        if (!cutShort) return Rectangle.Empty;
+
+        int size = (int)(24 * scale), gap = (int)(8 * scale);
+        int bottom = height - gap;
+        if (source.HasButtons && !isTall) bottom = source.Texts[source.Texts.Count - 1].Area.Bottom; // stay above Reply
+        return new Rectangle(source.Bounds.Width - gap - size, bottom - size, size, size);
+    }
+
+    // The lifted contents, with the whole message drawn in if expanded, plus the arrow.
+    Bitmap BuildContent(int height, bool dark)
+    {
+        Bitmap lifted = LiftContent(card, dark, scale);
+        Color ink = dark ? Color.White : Color.FromArgb(20, 22, 28);
+        Bitmap image = new Bitmap(lifted.Width, height, PixelFormat.Format32bppArgb);
+        using (lifted)
+        using (Graphics g = Graphics.FromImage(image))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+            if (!isTall) g.DrawImageUnscaled(lifted, 0, 0);
+            else
+            {
+                // Keep the header and the icon beside the text, then write out the text
+                Rectangle first = card.Texts[0].Area;
+                Rectangle header = new Rectangle(0, 0, lifted.Width, first.Y);
+                Rectangle icon = new Rectangle(0, first.Y, Math.Max(1, first.X - 2), lifted.Height - first.Y);
+                g.DrawImage(lifted, header, header, GraphicsUnit.Pixel);
+                g.DrawImage(lifted, icon, icon, GraphicsUnit.Pixel);
+
+                float y = first.Y;
+                foreach (ToastPicture.Text text in card.Texts)
+                {
+                    float room = Math.Min(TextHeight(text) + 1, height - y - 36 * scale);
+                    if (room < 10) break;
+                    using (Brush brush = new SolidBrush(Color.FromArgb(text.IsTitle ? 255 : 205, ink)))
+                    using (StringFormat format = new StringFormat(StringFormat.GenericTypographic))
+                    {
+                        format.Trimming = StringTrimming.EllipsisWord;
+                        g.DrawString(text.Value, text.IsTitle ? titleFont : bodyFont, brush,
+                            new RectangleF(text.Area.X, y, text.Area.Width, room), format);
+                    }
+                    y += room + 2 * scale;
+                }
+            }
+
+            if (!arrow.IsEmpty)
+            {
+                // Clear any text under the arrow first
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.FillEllipse(Brushes.Transparent, RectangleF.Inflate(arrow, 4 * scale, 4 * scale));
+                g.CompositingMode = CompositingMode.SourceOver;
+                using (Brush fill = new SolidBrush(Color.FromArgb(dark ? 60 : 32, ink))) g.FillEllipse(fill, arrow);
+                float x = arrow.X + arrow.Width / 2f, middle = arrow.Y + arrow.Height / 2f, w = 4.5f * scale;
+                float tip = isTall ? -2.5f * scale : 2.5f * scale;
+                using (Pen pen = new Pen(ink, 1.7f * scale))
+                {
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawLines(pen, new PointF[] { new PointF(x - w, middle - tip), new PointF(x, middle + tip), new PointF(x + w, middle - tip) });
+                }
+            }
+        }
+        return image;
+    }
+
+    void ResetContent()
+    {
+        if (content != null) content.Dispose();
+        content = null;
+    }
+
+    // ---- Drawing ----
+
+    void Present(ToastPicture.Card next, Rectangle bounds, float frost, int opacity)
+    {
+        Rectangle area = Rectangle.Inflate(bounds, margin, margin);
         if (lens == null || lens.Image.Size != area.Size)
         {
             if (behind != null) { behind.Dispose(); lens.Image.Dispose(); }
             lens = new GlassLens(area.Width, area.Height, scale, 22, 20, 44, margin);
+            ResetContent();
             behind = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
         }
         if (Bounds != area) Bounds = area;
@@ -720,25 +1023,33 @@ class GlassToast : Form
             using (Graphics g = Graphics.FromImage(behind)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
         }
         catch (System.ComponentModel.Win32Exception) { return; } // the screen is locked
-        bool changed = lens.Render(behind, frost);
+        bool changed = lens.Render(behind, frost, GlowLevel());
 
         if (next != card || contentIsDark != lens.Dark || content == null)
         {
             card = next;
             contentIsDark = lens.Dark;
-            if (content != null) content.Dispose();
-            content = LiftContent(card, lens.Dark);
+            ResetContent();
+            arrow = FindArrow(card, bounds.Height);
+            content = BuildContent(bounds.Height, lens.Dark);
             changed = true;
         }
         if (changed) Invalidate();
 
-        // Fade in
-        if (alpha < 255)
+        // Fade in to the chosen opacity
+        int target = 255 * opacity / 100;
+        if (alpha != target)
         {
-            alpha = Math.Min(255, alpha + 50);
+            alpha = Math.Min(target, alpha + 50);
             SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
         }
-        if (!Visible) Show();
+        if (!Visible) { Show(); raisedAt = Environment.TickCount - 1000; }
+        // Stay above other always-on-top windows, which move up when they're activated
+        if (Environment.TickCount - raisedAt > 300)
+        {
+            raisedAt = Environment.TickCount;
+            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
+        }
     }
 
     public void HideCard()
@@ -747,6 +1058,9 @@ class GlassToast : Form
         Hide();
         alpha = 0;
         card = null;
+        isOpen = isTall = false;
+        glowKey = null;
+        arrow = Rectangle.Empty;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -758,26 +1072,27 @@ class GlassToast : Form
 
     // Lifts text, icons and buttons off the card's flat background. Text is
     // recolored so it stays readable on the glass; pictures keep their colors.
-    static Bitmap LiftContent(ToastPicture.Card card, bool dark)
+    static Bitmap LiftContent(ToastPicture.Card card, bool dark, float scale)
     {
         int width = card.Bounds.Width, height = card.Bounds.Height;
         int back = ToastPicture.Background(card.Pixels);
         float backLight = Light(back), range = backLight < 128 ? 255 - backLight : backLight;
         int ink = dark ? 0xFFFFFF : 0x14161C;
         int[] result = new int[card.Pixels.Length];
-        bool[] inIcon = FindIcons(card.Pixels, back, width);
+        byte[] icons = FindIcons(card.Pixels, back, width);
+        bool[] frame = FindFrame(card.Pixels, back, width, (int)(10 * scale));
 
         for (int i = 0; i < result.Length; i++)
         {
             int p = card.Pixels[i] & 0xFFFFFF;
             int difference = ToastPicture.Difference(p, back);
-            if (difference <= 4) continue;
+            if (frame[i] || (difference <= 4 && icons[i] != 2)) continue;
 
-            bool keep = inIcon[i] || IsColorful(p);
+            bool keep = icons[i] > 0 || IsColorful(p);
             foreach (Rectangle image in card.Images)
                 if (image.Contains(i % width, i / width)) keep = true;
 
-            float strength = keep ? (difference - 4) / 28f : Math.Abs(Light(p) - backLight) / range * 1.15f;
+            float strength = icons[i] == 2 ? 1 : keep ? (difference - 4) / 28f : Math.Abs(Light(p) - backLight) / range * 1.15f;
             int a = (int)(255 * Math.Min(1, strength));
             result[i] = a << 24 | (keep ? p : ink);
         }
@@ -799,11 +1114,41 @@ class GlassToast : Form
         return image32;
     }
 
-    // Marks connected shapes that are largely colored, so the white parts of an
-    // icon aren't mistaken for text.
-    static bool[] FindIcons(int[] pixels, int back, int width)
+    // Marks the card's own outline and corners, which would show through as a second
+    // border: anything drawn that touches the edge, up to `reach` pixels in.
+    static bool[] FindFrame(int[] pixels, int back, int width, int reach)
     {
-        bool[] icon = new bool[pixels.Length], seen = new bool[pixels.Length];
+        int height = pixels.Length / width;
+        bool[] frame = new bool[pixels.Length];
+        Queue<int> open = new Queue<int>();
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            int x = i % width, y = i / width;
+            if (x > 0 && y > 0 && x < width - 1 && y < height - 1) continue;
+            frame[i] = true;
+            open.Enqueue(i);
+        }
+        while (open.Count > 0)
+        {
+            int at = open.Dequeue();
+            foreach (int next in Neighbors(at, width, pixels.Length))
+            {
+                int x = next % width, y = next / width;
+                if (frame[next] || Math.Min(Math.Min(x, y), Math.Min(width - 1 - x, height - 1 - y)) > reach) continue;
+                if (ToastPicture.Difference(pixels[next], back) <= 2) continue;
+                frame[next] = true;
+                open.Enqueue(next);
+            }
+        }
+        return frame;
+    }
+
+    // Marks connected shapes that are largely colored as icons (1), so their white parts
+    // aren't mistaken for text, and anything they enclose (2), so it doesn't turn into a hole.
+    static byte[] FindIcons(int[] pixels, int back, int width)
+    {
+        byte[] icon = new byte[pixels.Length];
+        bool[] seen = new bool[pixels.Length];
         List<int> shape = new List<int>();
         for (int start = 0; start < pixels.Length; start++)
         {
@@ -811,22 +1156,67 @@ class GlassToast : Form
             shape.Clear();
             shape.Add(start);
             seen[start] = true;
-            int colored = 0;
+            int colored = 0, left = width, right = 0, top = pixels.Length, bottom = 0;
             for (int n = 0; n < shape.Count; n++)
             {
-                int at = shape[n], x = at % width;
+                int at = shape[n];
                 if (IsColorful(pixels[at])) colored++;
-                foreach (int next in new int[] { x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width })
+                left = Math.Min(left, at % width);
+                right = Math.Max(right, at % width);
+                top = Math.Min(top, at / width);
+                bottom = Math.Max(bottom, at / width);
+                foreach (int next in Neighbors(at, width, pixels.Length))
                 {
-                    if (next < 0 || next >= pixels.Length || seen[next]) continue;
-                    if (ToastPicture.Difference(pixels[next], back) <= 12) continue;
+                    if (seen[next] || ToastPicture.Difference(pixels[next], back) <= 12) continue;
                     seen[next] = true;
                     shape.Add(next);
                 }
             }
-            if (colored * 4 > shape.Count) foreach (int at in shape) icon[at] = true;
+            if (colored * 4 <= shape.Count) continue;
+            foreach (int at in shape) icon[at] = 1;
+            FillInside(icon, width, Rectangle.FromLTRB(left, top, right + 1, bottom + 1));
         }
         return icon;
+    }
+
+    static void FillInside(byte[] icon, int width, Rectangle box)
+    {
+        // Whatever can't be reached from the edge of the box is inside the icon
+        bool[] outside = new bool[icon.Length];
+        Queue<int> open = new Queue<int>();
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            int at = y * width + x;
+            bool edge = x == box.Left || y == box.Top || x == box.Right - 1 || y == box.Bottom - 1;
+            if (edge && icon[at] != 1) { outside[at] = true; open.Enqueue(at); }
+        }
+        while (open.Count > 0)
+            foreach (int next in Neighbors(open.Dequeue(), width, icon.Length))
+                if (!outside[next] && icon[next] != 1 && box.Contains(next % width, next / width))
+                {
+                    outside[next] = true;
+                    open.Enqueue(next);
+                }
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            int at = y * width + x;
+            if (outside[at]) continue;
+            // Only the icon's rim keeps its soft edge
+            bool inside = true;
+            foreach (int next in Neighbors(at, width, icon.Length)) if (outside[next] || !box.Contains(next % width, next / width)) inside = false;
+            if (inside || icon[at] == 0) icon[at] = 2;
+        }
+    }
+
+    static IEnumerable<int> Neighbors(int at, int width, int count)
+    {
+        int x = at % width;
+        if (x > 0) yield return at - 1;
+        if (x < width - 1) yield return at + 1;
+        if (at >= width) yield return at - width;
+        if (at + width < count) yield return at + width;
     }
 
     static bool IsColorful(int p)
@@ -850,11 +1240,12 @@ class GlassLens
     readonly int width, height;
     readonly int[] pixels, previous;
     readonly float[] sourceX, sourceY; // where each pixel looks through the glass
-    readonly float[] rim, cover, shine, edge, shadow;
+    readonly float[] rim, cover, shine, edge, shadow, glow;
     readonly int smallW, smallH;
     readonly float[][] small = new float[3][];
     readonly float[] scratch;
-    float lastFrost = -1;
+    float lastFrost = -1, lastGlow = -1;
+    static readonly int[] GlowColor = { 255, 132, 20 };
 
     public readonly Bitmap Image;
     public bool Dark { get; private set; } // true when the background calls for white text
@@ -875,6 +1266,7 @@ class GlassLens
         shine = new float[count];
         edge = new float[count];
         shadow = new float[count];
+        glow = new float[count];
         smallW = (width + Shrink - 1) / Shrink;
         smallH = (height + Shrink - 1) / Shrink;
         for (int c = 0; c < 3; c++) small[c] = new float[smallW * smallH];
@@ -911,6 +1303,8 @@ class GlassLens
             rim[i] = k;
             float away = depth / (6 * scale);
             if (margin > 0 && depth < 1) shadow[i] = 0.3f * (float)Math.Exp(-away * away);
+            float spread = depth / ((depth < 0 ? 12 : 9) * scale);
+            if (margin > 0) glow[i] = 0.95f * (float)Math.Exp(-spread * spread);
             cover[i] = Clamp(depth + 0.5f, 0, 1);
 
             // Light from the top left, with a fainter glint opposite
@@ -923,18 +1317,19 @@ class GlassLens
     }
 
     // Returns false when nothing changed since the last call.
-    public bool Render(Bitmap behind, float frost)
+    public bool Render(Bitmap behind, float frost, float glowLevel)
     {
         Rectangle all = new Rectangle(0, 0, width, height);
         BitmapData data = behind.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
         behind.UnlockBits(data);
 
-        bool same = frost == lastFrost;
+        bool same = frost == lastFrost && glowLevel == lastGlow;
         for (int i = 0; same && i < pixels.Length; i++) same = pixels[i] == previous[i];
         if (same) return false;
         Array.Copy(pixels, previous, pixels.Length);
         lastFrost = frost;
+        lastGlow = glowLevel;
 
         float brightness = ShrinkAndBlur();
         if (brightness < 115) Dark = true;
@@ -973,6 +1368,7 @@ class GlassLens
                 v -= v * edge[i];
                 float raw = ((outside >> bits) & 255) * (1 - shadow[i]);
                 v = raw + (v - raw) * cover[i];
+                v += (GlowColor[c] - v) * glow[i] * glowLevel;
                 result |= (int)v << bits;
             }
             pixels[i] = result;
@@ -1046,7 +1442,7 @@ class SettingsForm : Form
         public bool ChangesToast; // worth previewing with a test notification
     }
 
-    const int W = 400, H = 620; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 690; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -1072,14 +1468,15 @@ class SettingsForm : Form
 
     public SettingsForm()
     {
-        using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
+        // Match the display's scaling, but always fit on the screen
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        using (Graphics g = CreateGraphics()) scale = Math.Min(g.DpiX / 96f, (area.Height - 8) / (float)H);
         Text = "ToastCorner";
         Icon = MakeIcon();
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ClientSize = new Size((int)(W * scale), (int)(H * scale));
-        Rectangle area = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
         KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -1109,17 +1506,19 @@ class SettingsForm : Form
         AddSlider("Side distance", 224, 0, 300, " px", delegate { return Program.OffsetX; }, delegate(int v) { Program.OffsetX = v; }).ChangesToast = true;
         AddSlider("Top/bottom distance", 258, 0, 300, " px", delegate { return Program.OffsetY; }, delegate(int v) { Program.OffsetY = v; }).ChangesToast = true;
         AddSlider("Notification opacity", 292, 30, 100, "%", delegate { return Program.Opacity; }, delegate(int v) { Program.Opacity = v; }).ChangesToast = true;
-        AddSlider("Window frost", 326, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
+        AddSlider("Notification frost", 326, 10, 90, "%", delegate { return Program.ToastFrost; }, delegate(int v) { Program.ToastFrost = v; }).ChangesToast = true;
+        AddSlider("Window frost", 360, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
 
-        AddToggle("Liquid glass notifications", 368, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
-        AddToggle("Click through, except the X", 404, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
-        AddToggle("Preview changes as you make them", 440, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
-        AddToggle("Start with Windows", 476, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
+        AddToggle("Liquid glass notifications", 402, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
+        AddToggle("Orange glow on arrival", 438, delegate { return Program.Glow ? 1 : 0; }, delegate(int v) { Program.Glow = v == 1; }).ChangesToast = true;
+        AddToggle("Click through, except the X", 474, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
+        AddToggle("Preview changes as you make them", 510, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
+        AddToggle("Start with Windows", 546, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        AddToggle("Check for updates daily", 512, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+        AddToggle("Check for updates daily", 582, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
 
-        Add(Kind.Button, "Send test", 24, 558, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
-        updateButton = Add(Kind.Button, "Check for updates", 206, 558, 170, 40, null, delegate { Program.CheckForUpdates(true); });
+        Add(Kind.Button, "Send test", 24, 628, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
+        updateButton = Add(Kind.Button, "Check for updates", 206, 628, 170, 40, null, delegate { Program.CheckForUpdates(true); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)
@@ -1186,7 +1585,7 @@ class SettingsForm : Form
             }
         }
         catch (System.ComponentModel.Win32Exception) { return; } // the screen is locked: keep the last picture
-        if (lens.Render(behind, Program.Frost / 100f)) Invalidate();
+        if (lens.Render(behind, Program.Frost / 100f, 0)) Invalidate();
     }
 
     protected override void OnMove(EventArgs e)
