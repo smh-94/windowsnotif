@@ -27,4 +27,4 @@ jobs:
       - shell: cmd
         run: |
           set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
-          "%FW%\csc.exe" /nologo /out:probe.exe /lib:"%FW%\WPF" /r:WindowsBase.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:System.Web.Extensions.dll /main:Probe probe\Probe.cs ToastCorner.cs Updater.cs && probe.exe
+          "%FW%\csc.exe" /nologo /out:probe.exe /lib:"%FW%\WPF" /r:WindowsBase.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:System.Web.Extensions.dll /main:Probe /win32icon:ToastCorner.ico /resource:ToastCorner.ico probe\Probe.cs ToastCorner.cs Updater.cs && probe.exe
