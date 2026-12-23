@@ -11,6 +11,7 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 - Show notifications in any corner, with an adjustable distance from the edges
 - Make notifications translucent (30–100%), with an optional frosted panel behind them
 - Click through notifications to what's underneath, except on the X
+- Preview changes with a test notification as you make them
 - Start with Windows
 - Update from GitHub releases
 
@@ -35,6 +36,7 @@ Closing the settings window keeps the app in the tray. Double-click the tray ico
 | Window frost | How cloudy the settings window's glass is, 20-90% | 55% |
 | Glass behind notifications | Blurred panel behind see-through notifications (not shown at 100% opacity) | On |
 | Click through, except the X | Clicks pass to whatever is under the notification | On |
+| Preview changes as you make them | Shows a test notification when you adjust how notifications look or behave | On |
 | Start with Windows | Opens in the tray when you sign in | Off |
 | Check for updates daily | Looks for a new release | On |
 

@@ -14,7 +14,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 // Raise this for each release, then push a matching tag such as v1.0.0
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
 
 static class Program
 {
@@ -39,6 +39,9 @@ static class Program
 
     public static bool AutoUpdate = true; // look for a new version at startup and once a day
 
+    public static bool Preview = true;    // show a test notification when a setting changes
+
+    static readonly System.Windows.Forms.Timer previewTimer = new System.Windows.Forms.Timer();
     static NotifyIcon tray;
     static ToolStripItem updateItem;
     static bool updating;
@@ -88,6 +91,14 @@ static class Program
             {
                 settings.BeginInvoke((MethodInvoker)ShowSettings);
             }, null, -1, false);
+
+            previewTimer.Interval = 500;
+            previewTimer.Tick += delegate
+            {
+                previewTimer.Stop();
+                IntPtr current = FindWindow(ToastClass, ToastTitle);
+                if (current == IntPtr.Zero || !IsOnScreen(current)) SendTest();
+            };
 
             // Create the tray icon
             ContextMenuStrip menu = new ContextMenuStrip();
@@ -144,6 +155,15 @@ static class Program
     public static void SendTest()
     {
         tray.ShowBalloonTip(5000, AppName, "This should appear at: " + Corner, ToolTipIcon.Info);
+    }
+
+    // Shows a test notification once the user stops adjusting. If one is already
+    // on screen, ApplySettings has updated it, so no new one is sent.
+    public static void ShowPreview()
+    {
+        if (!Preview) return;
+        previewTimer.Stop();
+        previewTimer.Start();
     }
 
     // Automatic checks only announce a new version; installing always asks first.
@@ -254,9 +274,7 @@ static class Program
 
     static void WatchToast()
     {
-        int cloaked = 0;
-        DwmGetWindowAttribute(toast, 14, out cloaked, 4); // DWMWA_CLOAKED
-        if (!(ClickThrough || Glass) || !IsWindowVisible(toast) || cloaked != 0)
+        if (!(ClickThrough || Glass) || !IsOnScreen(toast))
         {
             mouseTimer.Stop();
             HideBackings();
@@ -274,6 +292,13 @@ static class Program
             if (i < current.Length) backings[i].ShowAt(current[i]);
             else if (backings[i].Visible) backings[i].Hide();
         }
+    }
+
+    static bool IsOnScreen(IntPtr hwnd)
+    {
+        int cloaked = 0;
+        DwmGetWindowAttribute(hwnd, 14, out cloaked, 4); // DWMWA_CLOAKED
+        return IsWindowVisible(hwnd) && cloaked == 0;
     }
 
     static void HideBackings()
@@ -378,6 +403,7 @@ static class Program
             if (Array.IndexOf(Corners, saved) >= 0) Corner = saved;
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
             AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
+            Preview = (key.GetValue("Preview") as string) != "0";
             Opacity = ReadNumber(key, "Opacity", 80, 30, 100);
             Frost = ReadNumber(key, "Frost", 55, 20, 90);
             Glass = (key.GetValue("Glass") as string) != "0";
@@ -400,6 +426,7 @@ static class Program
             key.SetValue("Corner", Corner);
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
             key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
+            key.SetValue("Preview", Preview ? "1" : "0");
             key.SetValue("Opacity", Opacity.ToString());
             key.SetValue("Frost", Frost.ToString());
             key.SetValue("Glass", Glass ? "1" : "0");
@@ -724,9 +751,10 @@ class SettingsForm : Form
         public int Min, Max;
         public Func<int> Get; // for Toggle and Corner, 1 means on
         public Action<int> Set;
+        public bool ChangesToast; // worth previewing with a test notification
     }
 
-    const int W = 400, H = 584; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 620; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -783,21 +811,22 @@ class SettingsForm : Form
         {
             string name = Program.Corners[i];
             Add(Kind.Corner, name, i % 2 == 0 ? 34 : 254, i < 2 ? 70 : 156, 112, 42,
-                delegate { return Program.Corner == name ? 1 : 0; }, delegate { Program.Corner = name; });
+                delegate { return Program.Corner == name ? 1 : 0; }, delegate { Program.Corner = name; }).ChangesToast = true;
         }
 
-        AddSlider("Side distance", 224, 0, 300, " px", delegate { return Program.OffsetX; }, delegate(int v) { Program.OffsetX = v; });
-        AddSlider("Top/bottom distance", 258, 0, 300, " px", delegate { return Program.OffsetY; }, delegate(int v) { Program.OffsetY = v; });
-        AddSlider("Notification opacity", 292, 30, 100, "%", delegate { return Program.Opacity; }, delegate(int v) { Program.Opacity = v; });
+        AddSlider("Side distance", 224, 0, 300, " px", delegate { return Program.OffsetX; }, delegate(int v) { Program.OffsetX = v; }).ChangesToast = true;
+        AddSlider("Top/bottom distance", 258, 0, 300, " px", delegate { return Program.OffsetY; }, delegate(int v) { Program.OffsetY = v; }).ChangesToast = true;
+        AddSlider("Notification opacity", 292, 30, 100, "%", delegate { return Program.Opacity; }, delegate(int v) { Program.Opacity = v; }).ChangesToast = true;
         AddSlider("Window frost", 326, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
 
-        AddToggle("Glass behind notifications", 368, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; });
-        AddToggle("Click through, except the X", 404, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; });
-        AddToggle("Start with Windows", 440, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
+        AddToggle("Glass behind notifications", 368, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
+        AddToggle("Click through, except the X", 404, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
+        AddToggle("Preview changes as you make them", 440, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
+        AddToggle("Start with Windows", 476, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        AddToggle("Check for updates daily", 476, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+        AddToggle("Check for updates daily", 512, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
 
-        Add(Kind.Button, "Send test notification", 24, 522, 352, 40, null, delegate { Program.SendTest(); });
+        Add(Kind.Button, "Send test notification", 24, 558, 352, 40, null, delegate { Program.SendTest(); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)
@@ -812,17 +841,18 @@ class SettingsForm : Form
         return item;
     }
 
-    void AddSlider(string text, float y, int min, int max, string unit, Func<int> get, Action<int> set)
+    Item AddSlider(string text, float y, int min, int max, string unit, Func<int> get, Action<int> set)
     {
         Item item = Add(Kind.Slider, text, 24, y, 352, 30, get, set);
         item.Min = min;
         item.Max = max;
         item.Unit = unit;
+        return item;
     }
 
-    void AddToggle(string text, float y, Func<int> get, Action<int> set)
+    Item AddToggle(string text, float y, Func<int> get, Action<int> set)
     {
-        Add(Kind.Toggle, text, 24, y, 352, 32, get, set);
+        return Add(Kind.Toggle, text, 24, y, 352, 32, get, set);
     }
 
     // ---- Glass ----
@@ -1010,6 +1040,7 @@ class SettingsForm : Form
         }
         item.Set(value);
         if (item.Kind != Kind.Close && item.Kind != Kind.Button) Program.ApplySettings();
+        if (item.ChangesToast) Program.ShowPreview();
         if (Visible) { UpdateGlass(); Invalidate(); }
     }
 
