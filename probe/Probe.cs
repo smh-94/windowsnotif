@@ -13,15 +13,28 @@ static class Probe {
  static void State(string n){ IntPtr h=FindWindow("Windows.UI.Core.CoreWindow","New notification"); uint k,f; byte a=0; if(h!=IntPtr.Zero) GetLayeredWindowAttributes(h,out k,out a,out f); Console.WriteLine("STATE "+n+" hwnd="+(h!=IntPtr.Zero)+" alpha="+a+" ex="+(h==IntPtr.Zero?0:GetWindowLong(h,-20)).ToString("x")+" hidden="+Get("toastHidden")+" supported="+GlassToast.Supported+" X="+((Rectangle[])Get("closeButtons")).Length); }
  static void Shot(Control ui,string name,Rectangle? only){ ui.Invoke((MethodInvoker)delegate{ State(name); Rectangle s=Screen.PrimaryScreen.Bounds; Bitmap b=new Bitmap(s.Width,s.Height,PixelFormat.Format24bppRgb); using(Graphics g=Graphics.FromImage(b)){ g.CopyFromScreen(Point.Empty,Point.Empty,s.Size);
    Form[] all=(Form[])Get("glassToasts"); foreach(Form f in new Form[]{(Form)Get("settings"),all[0],all[1],all[2]}) if(f.Visible){ Console.WriteLine("FORM "+f.GetType().Name+" "+f.Bounds); using(Bitmap w=new Bitmap(f.Width,f.Height)){ f.DrawToBitmap(w,new Rectangle(Point.Empty,f.Size)); g.DrawImageUnscaled(w,f.Location);} } }
-   Rectangle c=only??new Rectangle(524,0,500,240); using(Bitmap o=b.Clone(c,PixelFormat.Format24bppRgb)) Dump(name,o); }); }
- static Form Back(int kind){ Form f=null; ManualResetEvent ready=new ManualResetEvent(false); Thread t=new Thread(delegate(){ f=new Form(); f.FormBorderStyle=FormBorderStyle.None; f.Bounds=new Rectangle(300,0,724,660); f.StartPosition=FormStartPosition.Manual; f.Tag=kind; f.TopMost=true;
+   Rectangle c=only??new Rectangle(Screen.PrimaryScreen.Bounds.Width-500,0,500,300); using(Bitmap o=b.Clone(c,PixelFormat.Format24bppRgb)) Dump(name,o); }); }
+ delegate bool EnumProc(IntPtr h, IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder t,int m);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder t,int m);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
+ [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int a,out int v,int s);
+ [StructLayout(LayoutKind.Sequential)] struct RECT{public int L,T,R,B;}
+ static void Windows(){ EnumWindows(delegate(IntPtr w,IntPtr l){ var c=new System.Text.StringBuilder(200); var t=new System.Text.StringBuilder(200); GetClassName(w,c,200); GetWindowText(w,t,200); int k; DwmGetWindowAttribute(w,14,out k,4); RECT q; GetWindowRect(w,out q); if(IsWindowVisible(w)||c.ToString().Contains("CoreWindow")) Console.WriteLine("STATE WIN "+c+" | "+t+" vis="+IsWindowVisible(w)+" cloak="+k+" "+q.L+","+q.T+" "+(q.R-q.L)+"x"+(q.B-q.T)); return true; },IntPtr.Zero);
+  IntPtr h=FindWindow("Windows.UI.Core.CoreWindow","New notification"); if(h==IntPtr.Zero) return; RECT z; GetWindowRect(h,out z);
+  try{ foreach(System.Windows.Automation.AutomationElement e in System.Windows.Automation.AutomationElement.FromHandle(h).FindAll(System.Windows.Automation.TreeScope.Descendants,System.Windows.Automation.Condition.TrueCondition)) Console.WriteLine("STATE UIA "+e.Current.ControlType.ProgrammaticName+" id="+e.Current.AutomationId+" name="+e.Current.Name+" "+e.Current.BoundingRectangle); }catch(Exception x){Console.WriteLine("FAIL uia "+x.Message);}
+  if(z.R>z.L&&z.B>z.T) using(Bitmap b=new Bitmap(z.R-z.L,z.B-z.T,PixelFormat.Format32bppRgb)){ using(Graphics g=Graphics.FromImage(b)){ IntPtr dc=g.GetHdc(); PrintWindow(h,dc,2); g.ReleaseHdc(dc);} Dump("print",b);} }
+ static Form Back(int kind){ Form f=null; ManualResetEvent ready=new ManualResetEvent(false); Thread t=new Thread(delegate(){ f=new Form(); f.FormBorderStyle=FormBorderStyle.None; f.Bounds=new Rectangle(Screen.PrimaryScreen.Bounds.Width-724,0,724,660); f.StartPosition=FormStartPosition.Manual; f.Tag=kind; f.TopMost=true;
    f.Paint+=delegate(object o,PaintEventArgs e){ Graphics g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias; if((int)f.Tag==0){ using(Brush b=new LinearGradientBrush(f.ClientRectangle,Color.FromArgb(255,95,109),Color.FromArgb(43,26,122),70f)) g.FillRectangle(b,f.ClientRectangle); g.FillEllipse(Brushes.Gold,300,-40,170,170); g.FillEllipse(Brushes.MediumTurquoise,560,60,190,190); for(int i=0;i<8;i++) g.DrawLine(new Pen(Color.White,3),200+i*70,0,260+i*70,300);} else { g.Clear(Color.White); for(int i=0;i<40;i++) g.DrawString("line "+i+" of a plain white document with ordinary body text running across the whole of the page, end of the line here, and more words to fill it out",new Font("Segoe UI",10),Brushes.Black,10,i*20); } };
    f.Shown+=delegate{ready.Set();}; Application.Run(f);}); t.SetApartmentState(ApartmentState.STA); t.IsBackground=true; t.Start(); ready.WaitOne(); return f; }
  [STAThread] static void Main(){
   Thread d=new Thread(delegate(){ try{
-    Thread.Sleep(4000); Console.WriteLine("STATE live="+typeof(SettingsForm).GetField("live",F).GetValue(Get("settings"))); Form back=Back(0); Form ui=(Form)Get("settings");
+    Thread.Sleep(6000); { Rectangle s=Screen.PrimaryScreen.Bounds; using(Bitmap b=new Bitmap(s.Width,s.Height,PixelFormat.Format24bppRgb)){ using(Graphics g=Graphics.FromImage(b)) g.CopyFromScreen(Point.Empty,Point.Empty,s.Size); using(Bitmap m=new Bitmap(b,s.Width/2,s.Height/2)) Dump("desktop",m);} } Console.WriteLine("STATE live="+typeof(SettingsForm).GetField("live",F).GetValue(Get("settings"))); Form back=Back(0); Form ui=(Form)Get("settings");
     ui.Invoke((MethodInvoker)delegate{Program.SendTest();}); 
-    for(int i=0;i<40&&!(bool)Get("toastHidden");i++) Thread.Sleep(50); State("early"); Thread.Sleep(1800);
+    for(int i=0;i<40&&!(bool)Get("toastHidden");i++) Thread.Sleep(50); State("early"); Thread.Sleep(3500); Windows();
     Shot(ui,"color",null);
     back.Invoke((MethodInvoker)delegate{back.Tag=1;back.Invalidate();}); Thread.Sleep(500); Shot(ui,"paper",null);
     Rectangle[] xs=(Rectangle[])Get("closeButtons"); if(xs.Length>0){ SetCursorPos(xs[0].X+xs[0].Width/2,xs[0].Y+xs[0].Height/2); Thread.Sleep(300); State("overX"); mouse_event(2,0,0,0,IntPtr.Zero); mouse_event(4,0,0,0,IntPtr.Zero); Thread.Sleep(1500); State("afterX"); Shot(ui,"closed",null);} 

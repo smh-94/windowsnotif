@@ -3,7 +3,7 @@ on: { push: { branches: [glass-test] } }
 permissions: { contents: read }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-2022] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-2025] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     steps:

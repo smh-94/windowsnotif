@@ -196,13 +196,19 @@ static class Program
                         "Right-click the tray icon to update.", ToolTipIcon.Info);
             }
             else if (error != null)
-                MessageBox.Show("Couldn't check for updates.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(MessageOwner(), "Couldn't check for updates.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             else if (release == null)
-                MessageBox.Show("You have the latest version (" + Updater.Current + ").", AppName);
-            else if (MessageBox.Show("Install version " + release.Version + " and restart ToastCorner?\nYou have " + Updater.Current + ".",
+                MessageBox.Show(MessageOwner(), "You have the latest version (" + Updater.Current + ").", AppName);
+            else if (MessageBox.Show(MessageOwner(), "Install version " + release.Version + " and restart ToastCorner?\nYou have " + Updater.Current + ".",
                 AppName, MessageBoxButtons.YesNo) == DialogResult.Yes)
                 InstallUpdate(release);
         });
+    }
+
+    // Keeps messages in front of the settings window when it's open.
+    static IWin32Window MessageOwner()
+    {
+        return settings.Visible ? settings : null;
     }
 
     static void InstallUpdate(Release release)
@@ -214,7 +220,7 @@ static class Program
             updating = false;
             if (error == null) Application.Exit();
             else settings.SetUpdateText(updateItem.Text, true);
-            if (error != null) MessageBox.Show("The update wasn't installed.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (error != null) MessageBox.Show(MessageOwner(), "The update wasn't installed.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         });
     }
 
