@@ -944,7 +944,7 @@ class GlassToast : Form
     // The lifted contents, with the whole message drawn in if expanded, plus the arrow.
     Bitmap BuildContent(int height, bool dark)
     {
-        Bitmap lifted = LiftContent(card, dark);
+        Bitmap lifted = LiftContent(card, dark, scale);
         Color ink = dark ? Color.White : Color.FromArgb(20, 22, 28);
         Bitmap image = new Bitmap(lifted.Width, height, PixelFormat.Format32bppArgb);
         using (lifted)
@@ -1072,26 +1072,27 @@ class GlassToast : Form
 
     // Lifts text, icons and buttons off the card's flat background. Text is
     // recolored so it stays readable on the glass; pictures keep their colors.
-    static Bitmap LiftContent(ToastPicture.Card card, bool dark)
+    static Bitmap LiftContent(ToastPicture.Card card, bool dark, float scale)
     {
         int width = card.Bounds.Width, height = card.Bounds.Height;
         int back = ToastPicture.Background(card.Pixels);
         float backLight = Light(back), range = backLight < 128 ? 255 - backLight : backLight;
         int ink = dark ? 0xFFFFFF : 0x14161C;
         int[] result = new int[card.Pixels.Length];
-        bool[] inIcon = FindIcons(card.Pixels, back, width);
+        byte[] icons = FindIcons(card.Pixels, back, width);
+        bool[] frame = FindFrame(card.Pixels, back, width, (int)(10 * scale));
 
         for (int i = 0; i < result.Length; i++)
         {
             int p = card.Pixels[i] & 0xFFFFFF;
             int difference = ToastPicture.Difference(p, back);
-            if (difference <= 4) continue;
+            if (frame[i] || (difference <= 4 && icons[i] != 2)) continue;
 
-            bool keep = inIcon[i] || IsColorful(p);
+            bool keep = icons[i] > 0 || IsColorful(p);
             foreach (Rectangle image in card.Images)
                 if (image.Contains(i % width, i / width)) keep = true;
 
-            float strength = keep ? (difference - 4) / 28f : Math.Abs(Light(p) - backLight) / range * 1.15f;
+            float strength = icons[i] == 2 ? 1 : keep ? (difference - 4) / 28f : Math.Abs(Light(p) - backLight) / range * 1.15f;
             int a = (int)(255 * Math.Min(1, strength));
             result[i] = a << 24 | (keep ? p : ink);
         }
@@ -1113,11 +1114,41 @@ class GlassToast : Form
         return image32;
     }
 
-    // Marks connected shapes that are largely colored, so the white parts of an
-    // icon aren't mistaken for text.
-    static bool[] FindIcons(int[] pixels, int back, int width)
+    // Marks the card's own outline and corners, which would show through as a second
+    // border: anything drawn that touches the edge, up to `reach` pixels in.
+    static bool[] FindFrame(int[] pixels, int back, int width, int reach)
     {
-        bool[] icon = new bool[pixels.Length], seen = new bool[pixels.Length];
+        int height = pixels.Length / width;
+        bool[] frame = new bool[pixels.Length];
+        Queue<int> open = new Queue<int>();
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            int x = i % width, y = i / width;
+            if (x > 0 && y > 0 && x < width - 1 && y < height - 1) continue;
+            frame[i] = true;
+            open.Enqueue(i);
+        }
+        while (open.Count > 0)
+        {
+            int at = open.Dequeue();
+            foreach (int next in Neighbors(at, width, pixels.Length))
+            {
+                int x = next % width, y = next / width;
+                if (frame[next] || Math.Min(Math.Min(x, y), Math.Min(width - 1 - x, height - 1 - y)) > reach) continue;
+                if (ToastPicture.Difference(pixels[next], back) <= 2) continue;
+                frame[next] = true;
+                open.Enqueue(next);
+            }
+        }
+        return frame;
+    }
+
+    // Marks connected shapes that are largely colored as icons (1), so their white parts
+    // aren't mistaken for text, and anything they enclose (2), so it doesn't turn into a hole.
+    static byte[] FindIcons(int[] pixels, int back, int width)
+    {
+        byte[] icon = new byte[pixels.Length];
+        bool[] seen = new bool[pixels.Length];
         List<int> shape = new List<int>();
         for (int start = 0; start < pixels.Length; start++)
         {
@@ -1125,22 +1156,60 @@ class GlassToast : Form
             shape.Clear();
             shape.Add(start);
             seen[start] = true;
-            int colored = 0;
+            int colored = 0, left = width, right = 0, top = pixels.Length, bottom = 0;
             for (int n = 0; n < shape.Count; n++)
             {
-                int at = shape[n], x = at % width;
+                int at = shape[n];
                 if (IsColorful(pixels[at])) colored++;
-                foreach (int next in new int[] { x > 0 ? at - 1 : -1, x < width - 1 ? at + 1 : -1, at - width, at + width })
+                left = Math.Min(left, at % width);
+                right = Math.Max(right, at % width);
+                top = Math.Min(top, at / width);
+                bottom = Math.Max(bottom, at / width);
+                foreach (int next in Neighbors(at, width, pixels.Length))
                 {
-                    if (next < 0 || next >= pixels.Length || seen[next]) continue;
-                    if (ToastPicture.Difference(pixels[next], back) <= 12) continue;
+                    if (seen[next] || ToastPicture.Difference(pixels[next], back) <= 12) continue;
                     seen[next] = true;
                     shape.Add(next);
                 }
             }
-            if (colored * 4 > shape.Count) foreach (int at in shape) icon[at] = true;
+            if (colored * 4 <= shape.Count) continue;
+            foreach (int at in shape) icon[at] = 1;
+            FillInside(icon, width, Rectangle.FromLTRB(left, top, right + 1, bottom + 1));
         }
         return icon;
+    }
+
+    static void FillInside(byte[] icon, int width, Rectangle box)
+    {
+        // Whatever can't be reached from the edge of the box is inside the icon
+        bool[] outside = new bool[icon.Length];
+        Queue<int> open = new Queue<int>();
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            int at = y * width + x;
+            bool edge = x == box.Left || y == box.Top || x == box.Right - 1 || y == box.Bottom - 1;
+            if (edge && icon[at] != 1) { outside[at] = true; open.Enqueue(at); }
+        }
+        while (open.Count > 0)
+            foreach (int next in Neighbors(open.Dequeue(), width, icon.Length))
+                if (!outside[next] && icon[next] != 1 && box.Contains(next % width, next / width))
+                {
+                    outside[next] = true;
+                    open.Enqueue(next);
+                }
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+            if (icon[y * width + x] == 0 && !outside[y * width + x]) icon[y * width + x] = 2;
+    }
+
+    static IEnumerable<int> Neighbors(int at, int width, int count)
+    {
+        int x = at % width;
+        if (x > 0) yield return at - 1;
+        if (x < width - 1) yield return at + 1;
+        if (at >= width) yield return at - width;
+        if (at + width < count) yield return at + width;
     }
 
     static bool IsColorful(int p)
