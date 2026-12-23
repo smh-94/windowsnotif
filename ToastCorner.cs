@@ -14,7 +14,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 // Raise this for each release, then push a matching tag such as v1.0.0
-[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.2.0")]
 
 static class Program
 {
@@ -1200,7 +1200,14 @@ class GlassToast : Form
                 }
         for (int y = box.Top; y < box.Bottom; y++)
         for (int x = box.Left; x < box.Right; x++)
-            if (icon[y * width + x] == 0 && !outside[y * width + x]) icon[y * width + x] = 2;
+        {
+            int at = y * width + x;
+            if (outside[at]) continue;
+            // Only the icon's rim keeps its soft edge
+            bool inside = true;
+            foreach (int next in Neighbors(at, width, icon.Length)) if (outside[next] || !box.Contains(next % width, next / width)) inside = false;
+            if (inside || icon[at] == 0) icon[at] = 2;
+        }
     }
 
     static IEnumerable<int> Neighbors(int at, int width, int count)
