@@ -3,7 +3,7 @@ on: { push: { branches: [glass-test] } }
 permissions: { contents: read }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2022] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     steps:
@@ -11,4 +11,4 @@ jobs:
       - shell: cmd
         run: |
           set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
-          "%FW%\csc.exe" /nologo /out:probe.exe /lib:"%FW%\WPF" /r:WindowsBase.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll probe\Probe.cs && probe.exe
+          "%FW%\csc.exe" /nologo /out:probe.exe /lib:"%FW%\WPF" /r:WindowsBase.dll /r:UIAutomationClient.dll /r:UIAutomationTypes.dll /r:System.Web.Extensions.dll /main:Probe probe\Probe.cs ToastCorner.cs Updater.cs && probe.exe
