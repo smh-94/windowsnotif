@@ -40,6 +40,7 @@ static class Program
 
     public static bool AutoUpdate = true; // look for a new version at startup and once a day
 
+    public static bool Glow = true;       // flash an orange glow when a notification arrives
     public static bool Preview = true;    // show a test notification when a setting changes
 
     static readonly System.Windows.Forms.Timer previewTimer = new System.Windows.Forms.Timer();
@@ -487,6 +488,7 @@ static class Program
             if (Array.IndexOf(Corners, saved) >= 0) Corner = saved;
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
             AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
+            Glow = (key.GetValue("Glow") as string) != "0";
             Preview = (key.GetValue("Preview") as string) != "0";
             Opacity = ReadNumber(key, "ToastOpacity", 100, 30, 100);
             ToastFrost = ReadNumber(key, "ToastFrost", 45, 10, 90);
@@ -511,6 +513,7 @@ static class Program
             key.SetValue("Corner", Corner);
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
             key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
+            key.SetValue("Glow", Glow ? "1" : "0");
             key.SetValue("Preview", Preview ? "1" : "0");
             key.SetValue("ToastOpacity", Opacity.ToString());
             key.SetValue("ToastFrost", ToastFrost.ToString());
@@ -768,12 +771,15 @@ class GlassToast : Form
     ToastPicture.Card card;
     bool isOpen, isTall; // isOpen: detached from the real notification; isTall: showing the whole message
     bool growsDown;
+    int raisedAt;
+    int glowStart; // when the arrival glow began
+    string glowKey; // the notification it was for
     int shortSince; // when an open notification was collapsed again
     Rectangle arrow; // relative to the card, empty if there is nothing more to read
     readonly float scale;
     readonly Font bodyFont, titleFont;
     bool contentIsDark;
-    int margin; // room around the card for its shadow
+    int margin; // room around the card for its shadow and glow
     int alpha;
 
     public GlassToast()
@@ -784,7 +790,7 @@ class GlassToast : Form
         ShowInTaskbar = false;
         Cursor = Cursors.Hand;
         using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
-        margin = (int)(14 * scale);
+        margin = (int)(28 * scale);
         bodyFont = new Font("Segoe UI", 14 * scale, GraphicsUnit.Pixel);
         titleFont = new Font("Segoe UI", 14 * scale, FontStyle.Bold, GraphicsUnit.Pixel);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -820,7 +826,29 @@ class GlassToast : Form
     // Called about 40 times a second while the notification is up.
     public void ShowCard(ToastPicture.Card next, float frost, int opacity)
     {
+        if (next.Key != glowKey)
+        {
+            glowKey = next.Key;
+            glowStart = Environment.TickCount;
+        }
         Present(next, next.Bounds, frost, opacity);
+    }
+
+    // Two flashes, the second fading out slowly.
+    float GlowLevel()
+    {
+        if (isOpen || !Program.Glow) return 0;
+        int t = Environment.TickCount - glowStart;
+        if (t < 600) return Pulse(t / 600f);
+        if (t < 900) return Pulse((t - 600) / 600f);
+        if (t < 2400) { float left = 1 - (t - 900) / 1500f; return left * left; }
+        return 0;
+    }
+
+    static float Pulse(float x)
+    {
+        float wave = (float)Math.Sin(Math.PI * x);
+        return wave * wave;
     }
 
     // ---- Expanding ----
@@ -995,7 +1023,7 @@ class GlassToast : Form
             using (Graphics g = Graphics.FromImage(behind)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
         }
         catch (System.ComponentModel.Win32Exception) { return; } // the screen is locked
-        bool changed = lens.Render(behind, frost);
+        bool changed = lens.Render(behind, frost, GlowLevel());
 
         if (next != card || contentIsDark != lens.Dark || content == null)
         {
@@ -1015,11 +1043,12 @@ class GlassToast : Form
             alpha = Math.Min(target, alpha + 50);
             SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
         }
-        if (!Visible)
+        if (!Visible) { Show(); raisedAt = Environment.TickCount - 1000; }
+        // Stay above other always-on-top windows, which move up when they're activated
+        if (Environment.TickCount - raisedAt > 300)
         {
-            Show();
-            // Go above other always-on-top windows: NOSIZE | NOMOVE | NOACTIVATE
-            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            raisedAt = Environment.TickCount;
+            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
         }
     }
 
@@ -1030,6 +1059,7 @@ class GlassToast : Form
         alpha = 0;
         card = null;
         isOpen = isTall = false;
+        glowKey = null;
         arrow = Rectangle.Empty;
     }
 
@@ -1134,11 +1164,12 @@ class GlassLens
     readonly int width, height;
     readonly int[] pixels, previous;
     readonly float[] sourceX, sourceY; // where each pixel looks through the glass
-    readonly float[] rim, cover, shine, edge, shadow;
+    readonly float[] rim, cover, shine, edge, shadow, glow;
     readonly int smallW, smallH;
     readonly float[][] small = new float[3][];
     readonly float[] scratch;
-    float lastFrost = -1;
+    float lastFrost = -1, lastGlow = -1;
+    static readonly int[] GlowColor = { 255, 132, 20 };
 
     public readonly Bitmap Image;
     public bool Dark { get; private set; } // true when the background calls for white text
@@ -1159,6 +1190,7 @@ class GlassLens
         shine = new float[count];
         edge = new float[count];
         shadow = new float[count];
+        glow = new float[count];
         smallW = (width + Shrink - 1) / Shrink;
         smallH = (height + Shrink - 1) / Shrink;
         for (int c = 0; c < 3; c++) small[c] = new float[smallW * smallH];
@@ -1195,6 +1227,8 @@ class GlassLens
             rim[i] = k;
             float away = depth / (6 * scale);
             if (margin > 0 && depth < 1) shadow[i] = 0.3f * (float)Math.Exp(-away * away);
+            float spread = depth / ((depth < 0 ? 12 : 9) * scale);
+            if (margin > 0) glow[i] = 0.95f * (float)Math.Exp(-spread * spread);
             cover[i] = Clamp(depth + 0.5f, 0, 1);
 
             // Light from the top left, with a fainter glint opposite
@@ -1207,18 +1241,19 @@ class GlassLens
     }
 
     // Returns false when nothing changed since the last call.
-    public bool Render(Bitmap behind, float frost)
+    public bool Render(Bitmap behind, float frost, float glowLevel)
     {
         Rectangle all = new Rectangle(0, 0, width, height);
         BitmapData data = behind.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
         behind.UnlockBits(data);
 
-        bool same = frost == lastFrost;
+        bool same = frost == lastFrost && glowLevel == lastGlow;
         for (int i = 0; same && i < pixels.Length; i++) same = pixels[i] == previous[i];
         if (same) return false;
         Array.Copy(pixels, previous, pixels.Length);
         lastFrost = frost;
+        lastGlow = glowLevel;
 
         float brightness = ShrinkAndBlur();
         if (brightness < 115) Dark = true;
@@ -1257,6 +1292,7 @@ class GlassLens
                 v -= v * edge[i];
                 float raw = ((outside >> bits) & 255) * (1 - shadow[i]);
                 v = raw + (v - raw) * cover[i];
+                v += (GlowColor[c] - v) * glow[i] * glowLevel;
                 result |= (int)v << bits;
             }
             pixels[i] = result;
@@ -1330,7 +1366,7 @@ class SettingsForm : Form
         public bool ChangesToast; // worth previewing with a test notification
     }
 
-    const int W = 400, H = 654; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 690; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -1398,14 +1434,15 @@ class SettingsForm : Form
         AddSlider("Window frost", 360, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
 
         AddToggle("Liquid glass notifications", 402, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
-        AddToggle("Click through, except the X", 438, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
-        AddToggle("Preview changes as you make them", 474, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
-        AddToggle("Start with Windows", 510, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
+        AddToggle("Orange glow on arrival", 438, delegate { return Program.Glow ? 1 : 0; }, delegate(int v) { Program.Glow = v == 1; }).ChangesToast = true;
+        AddToggle("Click through, except the X", 474, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
+        AddToggle("Preview changes as you make them", 510, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
+        AddToggle("Start with Windows", 546, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        AddToggle("Check for updates daily", 546, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+        AddToggle("Check for updates daily", 582, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
 
-        Add(Kind.Button, "Send test", 24, 592, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
-        updateButton = Add(Kind.Button, "Check for updates", 206, 592, 170, 40, null, delegate { Program.CheckForUpdates(true); });
+        Add(Kind.Button, "Send test", 24, 628, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
+        updateButton = Add(Kind.Button, "Check for updates", 206, 628, 170, 40, null, delegate { Program.CheckForUpdates(true); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)
@@ -1472,7 +1509,7 @@ class SettingsForm : Form
             }
         }
         catch (System.ComponentModel.Win32Exception) { return; } // the screen is locked: keep the last picture
-        if (lens.Render(behind, Program.Frost / 100f)) Invalidate();
+        if (lens.Render(behind, Program.Frost / 100f, 0)) Invalidate();
     }
 
     protected override void OnMove(EventArgs e)
