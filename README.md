@@ -1,19 +1,22 @@
 # ToastCorner
 
-A small Windows tray app that moves notification pop-ups to the corner you choose, with a liquid glass settings window.
+A small Windows tray app that moves notification pop-ups to the corner you choose, and redraws them on liquid glass.
+
+![A notification redrawn on refracting glass](notification.png)
 
 ![The settings window over two different backgrounds](preview.png)
 
-> **Status:** beta. Every push is built and started on Windows by GitHub Actions, but moving, glass and click-through still need testing with real notifications. The image is a rendered preview.
+> **Status:** beta. Moving, glass, click-through and the X were checked with real notifications on Windows Server 2022, which uses the Windows 10 notification design. Windows 11 notifications still need testing. The settings window image is a rendered preview.
 
 ## Features
 
 - Show notifications in any corner, with an adjustable distance from the edges
-- Make notifications translucent (30–100%), with an optional frosted panel behind them
+- Redraw notifications on liquid glass that bends and blurs what's behind it, live
+- Set how clear or cloudy the glass is, or turn it off and just make notifications translucent
 - Click through notifications to what's underneath, except on the X
 - Preview changes with a test notification as you make them
 - Start with Windows
-- Update from GitHub releases
+- Update from GitHub releases, with a button in settings
 
 ## Build and run
 
@@ -21,7 +24,7 @@ You need 64-bit Windows 10 or 11. There is nothing to install, because the build
 
 1. Download the repo and extract it to a folder you'll keep.
 2. Double-click `build.bat`. It creates `ToastCorner.exe` and starts it.
-3. Pick a corner and click **Send test notification**.
+3. Pick a corner and click **Send test**.
 
 Closing the settings window keeps the app in the tray. Double-click the tray icon to open it again. To quit, right-click the icon and choose **Exit**. Do this before rebuilding too.
 
@@ -32,9 +35,9 @@ Closing the settings window keeps the app in the tray. Double-click the tray ico
 | Position | Corner where notifications appear | Top right |
 | Side distance | Gap from the left or right edge, 0-300 px | 0 px |
 | Top/bottom distance | Gap from the top or bottom edge, 0-300 px | 0 px |
-| Notification opacity | How solid notifications are, 30-100% | 80% |
+| Notification opacity | How cloudy the notification glass is, or how solid notifications are with glass off, 30-100% | 80% |
 | Window frost | How cloudy the settings window's glass is, 20-90% | 55% |
-| Glass behind notifications | Blurred panel behind see-through notifications (not shown at 100% opacity) | On |
+| Liquid glass notifications | Redraws notifications on refracting glass | On |
 | Click through, except the X | Clicks pass to whatever is under the notification | On |
 | Preview changes as you make them | Shows a test notification when you adjust how notifications look or behave | On |
 | Start with Windows | Opens in the tray when you sign in | Off |
@@ -44,7 +47,7 @@ Settings are saved for the current user in the registry, under `HKCU\Software\To
 
 ## Updates
 
-The app checks this repo's latest release shortly after it starts and once a day. You can turn that off in settings. To install an update, right-click the tray icon and choose **Update to ...**. The download is checked against GitHub's SHA-256 before it replaces the old version. Update checks only work while the repo is public.
+The app checks this repo's latest release shortly after it starts and once a day. You can turn that off in settings. To check yourself, click **Check for updates** in settings or in the tray menu. When a new version is ready, the button turns blue and says **Update to ...**. The download is checked against GitHub's SHA-256 before it replaces the old version. Update checks only work while the repo is public.
 
 To publish a new version:
 
@@ -57,7 +60,8 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 
 - **Moving:** a `SetWinEventHook` listener spots the notification window, and `SetWindowPos` moves it.
 - **Click-through:** the notification gets the `WS_EX_TRANSPARENT` style, which is removed while the mouse is over the X. UI Automation finds the X.
-- **Settings window glass:** the app captures the screen behind the window, blurs it, bends it around the rim and tints it, about 20 times a second.
+- **Glass:** the app captures the screen behind the window, blurs it, bends it around the rim and tints it, many times a second. Nothing captured is saved or sent anywhere.
+- **Notification glass:** `PrintWindow` copies the notification's contents, and the app redraws the text and icons on glass. The real notification stays on top, nearly invisible, so the X still works. If the contents can't be copied, the real notification is shown instead.
 
 ## Project files
 
@@ -73,4 +77,6 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 - Notifications are found by their English window title. For other languages, change `ToastTitle` in `ToastCorner.cs`.
 - Click-through also blocks Reply and other notification buttons.
 - Apps that draw their own pop-ups are not affected.
-- The settings window doesn't appear in screenshots, because it is excluded from screen capture.
+- The settings window and glass notifications don't appear in screenshots or screen shares, because they are excluded from screen capture.
+- Notification glass needs Windows 10 version 2004 or later.
+- If the app is force-closed while a notification is showing, notifications can stay invisible until it is started again.
