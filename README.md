@@ -12,12 +12,24 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 - Make notifications translucent (30–100%), with an optional frosted panel behind them
 - Click through notifications to what's underneath, except on the X
 - Start with Windows
+- Update from GitHub releases
 
 ## Build and run
 
 Download the repo and double-click `build.bat`. It uses the C# compiler included with 64-bit Windows, so there is nothing to install. It creates `ToastCorner.exe` and starts it.
 
 Closing the settings window keeps the app in the tray. To quit, right-click the tray icon and choose **Exit**. Do this before rebuilding too.
+
+## Updates
+
+The app checks this repo's latest release shortly after it starts and once a day. You can turn that off in settings. To install an update, right-click the tray icon and choose **Update to ...**. The download is checked against GitHub's SHA-256 before it replaces the old version. Update checks only work while the repo is public.
+
+To publish a new version:
+
+1. Raise `AssemblyVersion` at the top of `ToastCorner.cs` and push it.
+2. Push a matching tag, for example `git tag v1.1.0 && git push origin v1.1.0`.
+
+GitHub Actions then builds the app on Windows, checks that it starts, and publishes the release.
 
 ## How it works
 

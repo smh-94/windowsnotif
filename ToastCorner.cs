@@ -13,6 +13,9 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+// Raise this for each release, then push a matching tag such as v1.0.0
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
 static class Program
 {
     // Title of the notification window. It is localized: change it if Windows isn't in English.
@@ -34,7 +37,11 @@ static class Program
     public static int OffsetX = 0;   // pixels in from the side edge
     public static int OffsetY = 0;   // pixels in from the top or bottom edge
 
+    public static bool AutoUpdate = true; // look for a new version at startup and once a day
+
     static NotifyIcon tray;
+    static ToolStripItem updateItem;
+    static bool updating;
     static SettingsForm settings;
 
     // While a notification is on screen, this timer tracks the mouse and the glass
@@ -53,8 +60,13 @@ static class Program
     {
         bool isFirst;
         using (EventWaitHandle showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "ToastCorner_Show"))
-        using (new Mutex(true, "ToastCorner_SingleInstance", out isFirst))
+        using (Mutex single = new Mutex(false, "ToastCorner_SingleInstance"))
         {
+            // After an update, give the old version time to close
+            bool updated = Array.IndexOf(args, "/updated") >= 0;
+            try { isFirst = single.WaitOne(updated ? 15000 : 0); }
+            catch (AbandonedMutexException) { isFirst = true; }
+
             // Already running: ask that copy to open its window instead
             if (!isFirst) { showSignal.Set(); return; }
 
@@ -64,6 +76,7 @@ static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            Updater.CleanUp();
             LoadSettings();
             mouseTimer.Interval = 25;
             mouseTimer.Tick += delegate { WatchToast(); };
@@ -80,6 +93,7 @@ static class Program
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("Settings", null, delegate { ShowSettings(); });
             menu.Items.Add("Send test notification", null, delegate { SendTest(); });
+            updateItem = menu.Items.Add("Check for updates", null, delegate { CheckForUpdates(true); });
             menu.Items.Add("Exit", null, delegate { Application.Exit(); });
             tray = new NotifyIcon();
             tray.Icon = settings.Icon;
@@ -94,6 +108,16 @@ static class Program
             IntPtr moveHook = SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, hookProc, 0, 0, 0);
             IntPtr uncloakHook = SetWinEventHook(0x8018, 0x8018, IntPtr.Zero, hookProc, 0, 0, 0);
 
+            // First automatic check shortly after startup, then daily
+            System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer();
+            updateTimer.Interval = 15000;
+            updateTimer.Tick += delegate
+            {
+                updateTimer.Interval = 24 * 60 * 60 * 1000;
+                if (AutoUpdate) CheckForUpdates(false);
+            };
+            updateTimer.Start();
+
             HandleExistingToast();
             if (Array.IndexOf(args, "/tray") < 0) ShowSettings();
             Application.Run();
@@ -101,6 +125,7 @@ static class Program
             UnhookWinEvent(showHook);
             UnhookWinEvent(moveHook);
             UnhookWinEvent(uncloakHook);
+            updateTimer.Stop();
             mouseTimer.Stop();
             HideBackings();
             RestoreToast();
@@ -119,6 +144,43 @@ static class Program
     public static void SendTest()
     {
         tray.ShowBalloonTip(5000, AppName, "This should appear at: " + Corner, ToolTipIcon.Info);
+    }
+
+    // Automatic checks only announce a new version; installing always asks first.
+    static void CheckForUpdates(bool asked)
+    {
+        if (updating) return;
+        updating = true;
+        Updater.Check(settings, delegate(Release release, string error)
+        {
+            updating = false;
+            if (release != null) updateItem.Text = "Update to " + release.Version;
+
+            if (!asked)
+            {
+                if (release != null)
+                    tray.ShowBalloonTip(5000, "ToastCorner " + release.Version + " is available",
+                        "Right-click the tray icon to update.", ToolTipIcon.Info);
+            }
+            else if (error != null)
+                MessageBox.Show("Couldn't check for updates.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else if (release == null)
+                MessageBox.Show("You have the latest version (" + Updater.Current + ").", AppName);
+            else if (MessageBox.Show("Install version " + release.Version + " and restart ToastCorner?\nYou have " + Updater.Current + ".",
+                AppName, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                InstallUpdate(release);
+        });
+    }
+
+    static void InstallUpdate(Release release)
+    {
+        updating = true;
+        Updater.Install(settings, release, delegate(Release installed, string error)
+        {
+            updating = false;
+            if (error == null) Application.Exit();
+            else MessageBox.Show("The update wasn't installed.\n\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        });
     }
 
     // Saves the options and applies them to any notification on screen.
@@ -315,6 +377,7 @@ static class Program
             string saved = key.GetValue("Corner") as string;
             if (Array.IndexOf(Corners, saved) >= 0) Corner = saved;
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
+            AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
             Opacity = ReadNumber(key, "Opacity", 80, 30, 100);
             Frost = ReadNumber(key, "Frost", 55, 20, 90);
             Glass = (key.GetValue("Glass") as string) != "0";
@@ -336,6 +399,7 @@ static class Program
         {
             key.SetValue("Corner", Corner);
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
+            key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
             key.SetValue("Opacity", Opacity.ToString());
             key.SetValue("Frost", Frost.ToString());
             key.SetValue("Glass", Glass ? "1" : "0");
@@ -662,7 +726,7 @@ class SettingsForm : Form
         public Action<int> Set;
     }
 
-    const int W = 400, H = 548; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 584; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -731,7 +795,9 @@ class SettingsForm : Form
         AddToggle("Click through, except the X", 404, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; });
         AddToggle("Start with Windows", 440, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        Add(Kind.Button, "Send test notification", 24, 486, 352, 40, null, delegate { Program.SendTest(); });
+        AddToggle("Check for updates daily", 476, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+
+        Add(Kind.Button, "Send test notification", 24, 522, 352, 40, null, delegate { Program.SendTest(); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)
@@ -816,6 +882,8 @@ class SettingsForm : Form
         Color ink = lens.Dark ? Color.White : Color.FromArgb(20, 22, 28);
 
         DrawText(g, "ToastCorner", title, ink, new RectangleF(24, 16, 300, 32), StringAlignment.Near);
+
+        DrawText(g, "v" + Updater.Current, font, Color.FromArgb(170, ink), new RectangleF(140, 18, 100, 32), StringAlignment.Near);
 
         // The little screen behind the corner buttons
         DrawGlass(g, new RectangleF(24, 60, 352, 148), 20, Shade(26));
