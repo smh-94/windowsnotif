@@ -40,7 +40,7 @@ static class Program
 
     public static bool AutoUpdate = true; // look for a new version at startup and once a day
 
-    public static bool Glow = true;       // flash an orange glow when a notification arrives
+    public static int Glow = 100;    // strength of the orange arrival glow, percent; 0 is off
     public static bool Preview = true;    // show a test notification when a setting changes
 
     static readonly System.Windows.Forms.Timer previewTimer = new System.Windows.Forms.Timer();
@@ -116,7 +116,7 @@ static class Program
             updateItem = menu.Items.Add("Check for updates", null, delegate { CheckForUpdates(true); });
             menu.Items.Add("Exit", null, delegate { Application.Exit(); });
             tray = new NotifyIcon();
-            tray.Icon = settings.Icon;
+            tray.Icon = SettingsForm.LoadIcon(SystemInformation.SmallIconSize);
             tray.Text = AppName;
             tray.ContextMenuStrip = menu;
             tray.DoubleClick += delegate { ShowSettings(); };
@@ -488,7 +488,8 @@ static class Program
             if (Array.IndexOf(Corners, saved) >= 0) Corner = saved;
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
             AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
-            Glow = (key.GetValue("Glow") as string) != "0";
+            // Version 1.0.2 only had an on/off setting
+            Glow = ReadNumber(key, "GlowStrength", (key.GetValue("Glow") as string) == "0" ? 0 : 100, 0, 100);
             Preview = (key.GetValue("Preview") as string) != "0";
             Opacity = ReadNumber(key, "ToastOpacity", 100, 30, 100);
             ToastFrost = ReadNumber(key, "ToastFrost", 45, 10, 90);
@@ -513,7 +514,7 @@ static class Program
             key.SetValue("Corner", Corner);
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
             key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
-            key.SetValue("Glow", Glow ? "1" : "0");
+            key.SetValue("GlowStrength", Glow.ToString());
             key.SetValue("Preview", Preview ? "1" : "0");
             key.SetValue("ToastOpacity", Opacity.ToString());
             key.SetValue("ToastFrost", ToastFrost.ToString());
@@ -837,7 +838,7 @@ class GlassToast : Form
     // Two flashes, the second fading out slowly.
     float GlowLevel()
     {
-        if (isOpen || !Program.Glow) return 0;
+        if (isOpen || Program.Glow == 0) return 0;
         int t = Environment.TickCount - glowStart;
         if (t < 600) return Pulse(t / 600f);
         if (t < 900) return Pulse((t - 600) / 600f);
@@ -1023,7 +1024,7 @@ class GlassToast : Form
             using (Graphics g = Graphics.FromImage(behind)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
         }
         catch (System.ComponentModel.Win32Exception) { return; } // the screen is locked
-        bool changed = lens.Render(behind, frost, GlowLevel());
+        bool changed = lens.Render(behind, frost, GlowLevel() * Program.Glow / 100f);
 
         if (next != card || contentIsDark != lens.Dark || content == null)
         {
@@ -1442,7 +1443,7 @@ class SettingsForm : Form
         public bool ChangesToast; // worth previewing with a test notification
     }
 
-    const int W = 400, H = 690; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 688; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -1472,7 +1473,7 @@ class SettingsForm : Form
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         using (Graphics g = CreateGraphics()) scale = Math.Min(g.DpiX / 96f, (area.Height - 8) / (float)H);
         Text = "ToastCorner";
-        Icon = MakeIcon();
+        Icon = LoadIcon(SystemInformation.IconSize);
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -1509,16 +1510,17 @@ class SettingsForm : Form
         AddSlider("Notification frost", 326, 10, 90, "%", delegate { return Program.ToastFrost; }, delegate(int v) { Program.ToastFrost = v; }).ChangesToast = true;
         AddSlider("Window frost", 360, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
 
-        AddToggle("Liquid glass notifications", 402, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
-        AddToggle("Orange glow on arrival", 438, delegate { return Program.Glow ? 1 : 0; }, delegate(int v) { Program.Glow = v == 1; }).ChangesToast = true;
-        AddToggle("Click through, except the X", 474, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
-        AddToggle("Preview changes as you make them", 510, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
-        AddToggle("Start with Windows", 546, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
+        AddSlider("Orange glow", 394, 0, 100, "%", delegate { return Program.Glow; }, delegate(int v) { Program.Glow = v; }).ChangesToast = true;
 
-        AddToggle("Check for updates daily", 582, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+        AddToggle("Liquid glass notifications", 436, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
+        AddToggle("Click through, except the X", 472, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
+        AddToggle("Preview changes as you make them", 508, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
+        AddToggle("Start with Windows", 544, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        Add(Kind.Button, "Send test", 24, 628, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
-        updateButton = Add(Kind.Button, "Check for updates", 206, 628, 170, 40, null, delegate { Program.CheckForUpdates(true); });
+        AddToggle("Check for updates daily", 580, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+
+        Add(Kind.Button, "Send test", 24, 626, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
+        updateButton = Add(Kind.Button, "Check for updates", 206, 626, 170, 40, null, delegate { Program.CheckForUpdates(true); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)
@@ -1820,18 +1822,10 @@ class SettingsForm : Form
         base.OnFormClosing(e);
     }
 
-    // A screen with a notification in its top right corner
-    static Icon MakeIcon()
+    // ToastCorner.ico is built into the program by build.bat
+    public static Icon LoadIcon(Size size)
     {
-        using (Bitmap image = new Bitmap(32, 32))
-        {
-            using (Graphics g = Graphics.FromImage(image))
-            using (Brush blue = new SolidBrush(Accent))
-            {
-                g.FillRectangle(blue, 1, 4, 30, 24);
-                g.FillRectangle(Brushes.White, 15, 8, 12, 8);
-            }
-            return Icon.FromHandle(image.GetHicon());
-        }
+        using (System.IO.Stream file = typeof(SettingsForm).Assembly.GetManifestResourceStream("ToastCorner.ico"))
+            return new Icon(file, size);
     }
 }

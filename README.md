@@ -1,3 +1,5 @@
+<img src="logo.png" width="96" alt="ToastCorner logo">
+
 # ToastCorner
 
 A small Windows tray app that moves notification pop-ups to the corner you choose, and redraws them on liquid glass.
@@ -6,7 +8,7 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 
 ![The settings window over two different backgrounds](preview.png)
 
-> **Status:** beta. Checked with real notifications on Windows 11 and on Windows Server 2022, which uses the Windows 10 notification design. The notification images are real captures from Windows 11. The settings window image is a rendered preview.
+> **Status:** beta. Checked with real notifications on Windows 11 and on Windows Server 2022, which uses the Windows 10 notification design. The notification images are real captures of a test build on Windows 11. The settings window image is a rendered preview.
 
 ## Features
 
@@ -14,21 +16,23 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 - Redraw notifications on liquid glass that bends and blurs what's behind it, live
 - Set how clear or cloudy the glass is, or turn it off and just make notifications translucent
 - Expand a long notification with the arrow in its bottom right corner to read the whole message
-- Flash a soft orange glow around the edges when a notification arrives
-- Click through notifications to what's underneath, except on the X
+- Flash a soft orange glow around the edges when a notification arrives, as strong or faint as you like
+- Click through notifications to what's underneath, while the X and the arrow still work
 - Preview changes with a test notification as you make them
 - Start with Windows
 - Update from GitHub releases, with a button in settings
 
-## Build and run
+## Install
 
-You need 64-bit Windows 10 or 11. There is nothing to install, because the build uses the C# compiler included with Windows.
+You need 64-bit Windows 10 or 11.
 
-1. Download the repo and extract it to a folder you'll keep.
-2. Double-click `build.bat`. It creates `ToastCorner.exe` and starts it.
-3. Pick a corner and click **Send test**.
+1. Download `ToastCorner.exe` from the [latest release](https://github.com/smh-94/windowsnotif/releases/latest).
+2. Put it in a folder you'll keep, such as `Documents\ToastCorner`, and run it. Windows may show a SmartScreen warning because the app isn't signed. To continue, choose **More info > Run anyway**.
+3. Pick a corner and click **Send test**. If nothing appears, check that Do Not Disturb is off in Windows.
 
-Closing the settings window keeps the app in the tray. Double-click the tray icon to open it again. To quit, right-click the icon and choose **Exit**. Do this before rebuilding too.
+Closing the settings window keeps the app in the tray. Double-click the tray icon to open it again. To quit, right-click the icon and choose **Exit**.
+
+To uninstall, turn off **Start with Windows**, exit the app and delete its folder. You can also delete its saved settings, in the registry under `HKCU\Software\ToastCorner`.
 
 ## Settings
 
@@ -38,16 +42,16 @@ Closing the settings window keeps the app in the tray. Double-click the tray ico
 | Side distance | Gap from the left or right edge, 0-300 px | 0 px |
 | Top/bottom distance | Gap from the top or bottom edge, 0-300 px | 0 px |
 | Notification opacity | How solid notifications are, 30-100% | 100% |
-| Notification frost | How cloudy the notification glass is, 10-90% | 45% |
+| Notification frost | How cloudy the notification glass is, 10-90%. Needs liquid glass | 45% |
 | Window frost | How cloudy the settings window's glass is, 20-90% | 55% |
+| Orange glow | Strength of the two flashes when a notification arrives, 0-100%. 0% turns it off. Needs liquid glass | 100% |
 | Liquid glass notifications | Redraws notifications on refracting glass | On |
-| Orange glow on arrival | Two soft flashes around the edges, then a fade. Needs liquid glass | On |
-| Click through, except the X | Clicks pass to whatever is under the notification | On |
+| Click through, except the X | Clicks pass to whatever is under the notification. The arrow still works | On |
 | Preview changes as you make them | Shows a test notification when you adjust how notifications look or behave | On |
 | Start with Windows | Opens in the tray when you sign in | Off |
 | Check for updates daily | Looks for a new release | On |
 
-Settings are saved for the current user in the registry, under `HKCU\Software\ToastCorner`.
+If you move `ToastCorner.exe`, turn **Start with Windows** off and on again so it points to the new place.
 
 ## Expanding a notification
 
@@ -57,14 +61,18 @@ Opening a message dismisses the original notification, so buttons such as Reply 
 
 ## Updates
 
-The app checks this repo's latest release shortly after it starts and once a day. You can turn that off in settings. To check yourself, click **Check for updates** in settings or in the tray menu. When a new version is ready, the button turns blue and says **Update to ...**. The download is checked against GitHub's SHA-256 before it replaces the old version. Update checks only work while the repo is public.
+The app checks this repo's latest release shortly after it starts and once a day. You can turn that off in settings. To check yourself, click **Check for updates** in settings or in the tray menu. When a new version is ready, the button turns blue and says **Update to ...**. The download is checked against GitHub's SHA-256 before it replaces the old version. It asks before installing, then restarts the app.
 
-To publish a new version:
+## Build from source
+
+There is nothing to install, because the build uses the C# compiler included with Windows. If the app is running, exit it first. Then download the repo and double-click `build.bat`, which creates `ToastCorner.exe` and starts it.
+
+## Publish a new version
 
 1. Raise `AssemblyVersion` at the top of `ToastCorner.cs` and push it.
 2. On GitHub, go to **Releases > Draft a new release**, create a matching tag such as `v1.1.0`, and publish. Pushing the tag with git works too.
 
-GitHub Actions then builds the app on Windows, checks that it starts, and attaches `ToastCorner.exe` to the release after a minute or two. Don't mark a release as a pre-release, because the updater only sees full releases.
+GitHub Actions then builds the app on Windows, checks that it starts, and attaches `ToastCorner.exe` to the release after a minute or two. Don't mark a release as a pre-release, because the updater only sees full releases. The repo must stay public for update checks to work.
 
 ## How it works
 
@@ -80,13 +88,14 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 | --- | --- |
 | `ToastCorner.cs` | Tray app, notification handling and settings window |
 | `Updater.cs` | Update check, download and install |
-| `build.bat` | Local build |
+| `ToastCorner.ico`, `logo.png` | App icon and logo |
+| `build.bat` | Build script, also used by GitHub Actions |
 | `.github/workflows/build.yml` | Windows build, startup check and releases |
 
 ## Limitations
 
 - Notifications are found by their English window title. For other languages, change `ToastTitle` in `ToastCorner.cs`.
-- Click-through also blocks Reply and other notification buttons.
+- Click-through also blocks Reply and other notification buttons, and opening a notification by clicking it. Turn it off when you need them.
 - Apps that draw their own pop-ups are not affected.
 - The settings window and glass notifications don't appear in screenshots or screen shares, because they are excluded from screen capture.
 - Notification glass, the arrow and the glow need Windows 10 version 2004 or later.
