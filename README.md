@@ -4,7 +4,7 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 
 ![The settings window over two different backgrounds](preview.png)
 
-> **Status:** early version. Every push is built and started on Windows by GitHub Actions, but moving, glass and click-through still need testing with real notifications. The image is a rendered preview.
+> **Status:** beta. Every push is built and started on Windows by GitHub Actions, but moving, glass and click-through still need testing with real notifications. The image is a rendered preview.
 
 ## Features
 
@@ -49,7 +49,7 @@ To publish a new version:
 1. Raise `AssemblyVersion` at the top of `ToastCorner.cs` and push it.
 2. Push a matching tag, for example `git tag v1.1.0 && git push origin v1.1.0`.
 
-GitHub Actions then builds the app on Windows, checks that it starts, and publishes the release.
+GitHub Actions then builds the app on Windows, checks that it starts, and publishes the release with "beta" in its title. It isn't marked as a GitHub pre-release, because the updater only sees full releases.
 
 ## How it works
 

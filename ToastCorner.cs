@@ -883,7 +883,7 @@ class SettingsForm : Form
 
         DrawText(g, "ToastCorner", title, ink, new RectangleF(24, 16, 300, 32), StringAlignment.Near);
 
-        DrawText(g, "v" + Updater.Current, font, Color.FromArgb(170, ink), new RectangleF(140, 18, 100, 32), StringAlignment.Near);
+        DrawText(g, "v" + Updater.Current + " beta", font, Color.FromArgb(170, ink), new RectangleF(140, 18, 140, 32), StringAlignment.Near);
 
         // The little screen behind the corner buttons
         DrawGlass(g, new RectangleF(24, 60, 352, 148), 20, Shade(26));

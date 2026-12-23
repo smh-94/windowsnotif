@@ -54,8 +54,9 @@ jobs:
           $version = (Get-Item .\ToastCorner.exe).VersionInfo.FileVersion
           if ("$env:GITHUB_REF_NAME.0" -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match app version $version" }
 
+      # Not marked as a GitHub pre-release: the updater only sees full releases
       - name: Publish the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME ToastCorner.exe --repo $env:GITHUB_REPOSITORY --title "ToastCorner $env:GITHUB_REF_NAME" --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME ToastCorner.exe --repo $env:GITHUB_REPOSITORY --title "ToastCorner $env:GITHUB_REF_NAME beta" --generate-notes
