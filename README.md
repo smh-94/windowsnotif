@@ -47,9 +47,9 @@ The app checks this repo's latest release shortly after it starts and once a day
 To publish a new version:
 
 1. Raise `AssemblyVersion` at the top of `ToastCorner.cs` and push it.
-2. Push a matching tag, for example `git tag v1.1.0 && git push origin v1.1.0`.
+2. On GitHub, go to **Releases > Draft a new release**, create a matching tag such as `v1.1.0`, and publish. Pushing the tag with git works too.
 
-GitHub Actions then builds the app on Windows, checks that it starts, and publishes the release with "beta" in its title. It isn't marked as a GitHub pre-release, because the updater only sees full releases.
+GitHub Actions then builds the app on Windows, checks that it starts, and attaches `ToastCorner.exe` to the release after a minute or two. Don't mark a release as a pre-release, because the updater only sees full releases.
 
 ## How it works
 

@@ -59,4 +59,12 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME ToastCorner.exe --repo $env:GITHUB_REPOSITORY --title "ToastCorner $env:GITHUB_REF_NAME beta" --generate-notes
+        run: |
+          # A release made on the website already exists by now and only needs the app attached
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME ToastCorner.exe --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME ToastCorner.exe --repo $env:GITHUB_REPOSITORY --title "ToastCorner $env:GITHUB_REF_NAME beta" --generate-notes
+          }
+          exit $LASTEXITCODE
