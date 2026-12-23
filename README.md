@@ -100,3 +100,7 @@ GitHub Actions then builds the app on Windows, checks that it starts, and attach
 - The settings window and glass notifications don't appear in screenshots or screen shares, because they are excluded from screen capture.
 - Notification glass, the arrow and the glow need Windows 10 version 2004 or later.
 - If the app is force-closed while a notification is showing, notifications can stay invisible until it is started again.
+
+## License
+
+[MIT](LICENSE)
