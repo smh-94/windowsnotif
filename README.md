@@ -4,7 +4,7 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 
 ![The settings window over two different backgrounds](preview.png)
 
-> **Status:** compiles, but not yet tested on Windows. The image is a rendered preview.
+> **Status:** early version. Every push is built and started on Windows by GitHub Actions, but moving, glass and click-through still need testing with real notifications. The image is a rendered preview.
 
 ## Features
 
@@ -16,9 +16,29 @@ A small Windows tray app that moves notification pop-ups to the corner you choos
 
 ## Build and run
 
-Download the repo and double-click `build.bat`. It uses the C# compiler included with 64-bit Windows, so there is nothing to install. It creates `ToastCorner.exe` and starts it.
+You need 64-bit Windows 10 or 11. There is nothing to install, because the build uses the C# compiler included with Windows.
 
-Closing the settings window keeps the app in the tray. To quit, right-click the tray icon and choose **Exit**. Do this before rebuilding too.
+1. Download the repo and extract it to a folder you'll keep.
+2. Double-click `build.bat`. It creates `ToastCorner.exe` and starts it.
+3. Pick a corner and click **Send test notification**.
+
+Closing the settings window keeps the app in the tray. Double-click the tray icon to open it again. To quit, right-click the icon and choose **Exit**. Do this before rebuilding too.
+
+## Settings
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Position | Corner where notifications appear | Top right |
+| Side distance | Gap from the left or right edge, 0-300 px | 0 px |
+| Top/bottom distance | Gap from the top or bottom edge, 0-300 px | 0 px |
+| Notification opacity | How solid notifications are, 30-100% | 80% |
+| Window frost | How cloudy the settings window's glass is, 20-90% | 55% |
+| Glass behind notifications | Blurred panel behind see-through notifications (not shown at 100% opacity) | On |
+| Click through, except the X | Clicks pass to whatever is under the notification | On |
+| Start with Windows | Opens in the tray when you sign in | Off |
+| Check for updates daily | Looks for a new release | On |
+
+Settings are saved for the current user in the registry, under `HKCU\Software\ToastCorner`.
 
 ## Updates
 
@@ -36,6 +56,15 @@ GitHub Actions then builds the app on Windows, checks that it starts, and publis
 - **Moving:** a `SetWinEventHook` listener spots the notification window, and `SetWindowPos` moves it.
 - **Click-through:** the notification gets the `WS_EX_TRANSPARENT` style, which is removed while the mouse is over the X. UI Automation finds the X.
 - **Settings window glass:** the app captures the screen behind the window, blurs it, bends it around the rim and tints it, about 20 times a second.
+
+## Project files
+
+| File | Contents |
+| --- | --- |
+| `ToastCorner.cs` | Tray app, notification handling and settings window |
+| `Updater.cs` | Update check, download and install |
+| `build.bat` | Local build |
+| `.github/workflows/build.yml` | Windows build, startup check and releases |
 
 ## Limitations
 
