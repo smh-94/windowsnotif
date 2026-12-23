@@ -811,6 +811,9 @@ class GlassToast : Form
     [DllImport("user32.dll")]
     static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
     public string Key { get { return card == null ? null : card.Key; } }
     public int CardHeight { get { return Height - 2 * margin; } }
 
@@ -947,6 +950,10 @@ class GlassToast : Form
 
             if (!arrow.IsEmpty)
             {
+                // Clear any text under the arrow first
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.FillEllipse(Brushes.Transparent, RectangleF.Inflate(arrow, 4 * scale, 4 * scale));
+                g.CompositingMode = CompositingMode.SourceOver;
                 using (Brush fill = new SolidBrush(Color.FromArgb(dark ? 60 : 32, ink))) g.FillEllipse(fill, arrow);
                 float x = arrow.X + arrow.Width / 2f, middle = arrow.Y + arrow.Height / 2f, w = 4.5f * scale;
                 float tip = isTall ? -2.5f * scale : 2.5f * scale;
@@ -1006,7 +1013,12 @@ class GlassToast : Form
             alpha = Math.Min(target, alpha + 50);
             SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
         }
-        if (!Visible) Show();
+        if (!Visible)
+        {
+            Show();
+            // Go above other always-on-top windows: NOSIZE | NOMOVE | NOACTIVATE
+            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
     }
 
     public void HideCard()
