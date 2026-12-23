@@ -39,9 +39,9 @@ static class Probe {
     back.Invoke((MethodInvoker)delegate{back.Tag=1;back.Invalidate();}); Thread.Sleep(500); Shot(ui,"paper",null);
     Rectangle[] xs=(Rectangle[])Get("closeButtons"); if(xs.Length>0){ SetCursorPos(xs[0].X+xs[0].Width/2,xs[0].Y+xs[0].Height/2); Thread.Sleep(300); State("overX"); mouse_event(2,0,0,0,IntPtr.Zero); mouse_event(4,0,0,0,IntPtr.Zero); Thread.Sleep(1500); State("afterX"); Shot(ui,"closed",null);} 
     SetCursorPos(5,5); back.Invoke((MethodInvoker)delegate{back.Tag=0;back.Invalidate();});
-    ui.Invoke((MethodInvoker)delegate{ Program.Opacity=30; Program.ApplySettings(); Program.SendTest(); }); Thread.Sleep(3500); Shot(ui,"clear",null);
-    back.Invoke((MethodInvoker)delegate{back.TopMost=false;}); ui.Invoke((MethodInvoker)delegate{typeof(Program).GetMethod("ShowSettings",F).Invoke(null,null);}); Thread.Sleep(800); Shot(ui,"settings",new Rectangle(280,40,460,680));
-    ui.Invoke((MethodInvoker)delegate{Program.CheckForUpdates(true);}); Thread.Sleep(5000); foreach(Form f in new Form[]{ui}) Shot(ui,"update",new Rectangle(280,40,460,680));
+    ui.Invoke((MethodInvoker)delegate{ Program.ToastFrost=10; Program.ApplySettings(); Program.SendTest(); }); Thread.Sleep(3500); Shot(ui,"clear",null);
+    back.Invoke((MethodInvoker)delegate{back.TopMost=false;}); ui.Invoke((MethodInvoker)delegate{typeof(Program).GetMethod("ShowSettings",F).Invoke(null,null);}); Thread.Sleep(800); Shot(ui,"settings",new Rectangle(280,20,460,700));
+    ui.Invoke((MethodInvoker)delegate{Program.CheckForUpdates(true);}); Thread.Sleep(5000); foreach(Form f in new Form[]{ui}) Shot(ui,"update",new Rectangle(280,20,460,700));
    }catch(Exception e){Console.WriteLine("FAIL "+e);} Environment.Exit(0); }); d.IsBackground=true; d.Start();
   typeof(Program).GetMethod("Main",F).Invoke(null,new object[]{new string[]{"/tray"}}); }
 }

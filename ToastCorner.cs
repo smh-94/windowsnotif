@@ -32,7 +32,8 @@ static class Program
     public static string Corner = "Top right";
     public static bool ClickThrough = true;
     public static bool Glass = true; // redraw notifications on refracting glass
-    public static int Opacity = 80;  // notification opacity, or how cloudy its glass is, percent
+    public static int Opacity = 100; // notification opacity, percent
+    public static int ToastFrost = 45; // how cloudy the notification glass is, percent
     public static int Frost = 55;    // how cloudy the settings window's glass is, percent
     public static int OffsetX = 0;   // pixels in from the side edge
     public static int OffsetY = 0;   // pixels in from the top or bottom edge
@@ -326,7 +327,7 @@ static class Program
         int count = current == null ? 0 : Math.Min(current.Cards.Length, glassToasts.Length);
         for (int i = 0; i < glassToasts.Length; i++)
         {
-            if (i < count) glassToasts[i].ShowCard(current, i, Opacity / 100f * 0.6f);
+            if (i < count) glassToasts[i].ShowCard(current, i, ToastFrost / 100f, Opacity);
             else glassToasts[i].HideCard();
         }
 
@@ -451,7 +452,8 @@ static class Program
             ClickThrough = (key.GetValue("ClickThrough") as string) != "0";
             AutoUpdate = (key.GetValue("AutoUpdate") as string) != "0";
             Preview = (key.GetValue("Preview") as string) != "0";
-            Opacity = ReadNumber(key, "Opacity", 80, 30, 100);
+            Opacity = ReadNumber(key, "ToastOpacity", 100, 30, 100);
+            ToastFrost = ReadNumber(key, "ToastFrost", 45, 10, 90);
             Frost = ReadNumber(key, "Frost", 55, 20, 90);
             Glass = (key.GetValue("Glass") as string) != "0";
             OffsetX = ReadNumber(key, "OffsetX", 0, 0, 300);
@@ -474,7 +476,8 @@ static class Program
             key.SetValue("ClickThrough", ClickThrough ? "1" : "0");
             key.SetValue("AutoUpdate", AutoUpdate ? "1" : "0");
             key.SetValue("Preview", Preview ? "1" : "0");
-            key.SetValue("Opacity", Opacity.ToString());
+            key.SetValue("ToastOpacity", Opacity.ToString());
+            key.SetValue("ToastFrost", ToastFrost.ToString());
             key.SetValue("Frost", Frost.ToString());
             key.SetValue("Glass", Glass ? "1" : "0");
             key.SetValue("OffsetX", OffsetX.ToString());
@@ -699,7 +702,7 @@ class GlassToast : Form
     }
 
     // Called about 40 times a second while the notification is up.
-    public void ShowCard(ToastPicture picture, int index, float frost)
+    public void ShowCard(ToastPicture picture, int index, float frost, int opacity)
     {
         ToastPicture.Card next = picture.Cards[index];
         float scale;
@@ -732,10 +735,11 @@ class GlassToast : Form
         }
         if (changed) Invalidate();
 
-        // Fade in
-        if (alpha < 255)
+        // Fade in to the chosen opacity
+        int target = 255 * opacity / 100;
+        if (alpha != target)
         {
-            alpha = Math.Min(255, alpha + 50);
+            alpha = Math.Min(target, alpha + 50);
             SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
         }
         if (!Visible) Show();
@@ -1046,7 +1050,7 @@ class SettingsForm : Form
         public bool ChangesToast; // worth previewing with a test notification
     }
 
-    const int W = 400, H = 620; // layout units; multiplied by `scale` for the display's DPI
+    const int W = 400, H = 654; // layout units; multiplied by `scale` for the display's DPI
     const float TrackLeft = 196, TrackRight = 318;
     static readonly Color Accent = Color.FromArgb(0, 122, 255);
 
@@ -1072,14 +1076,15 @@ class SettingsForm : Form
 
     public SettingsForm()
     {
-        using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
+        // Match the display's scaling, but always fit on the screen
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        using (Graphics g = CreateGraphics()) scale = Math.Min(g.DpiX / 96f, (area.Height - 8) / (float)H);
         Text = "ToastCorner";
         Icon = MakeIcon();
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ClientSize = new Size((int)(W * scale), (int)(H * scale));
-        Rectangle area = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
         KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -1109,17 +1114,18 @@ class SettingsForm : Form
         AddSlider("Side distance", 224, 0, 300, " px", delegate { return Program.OffsetX; }, delegate(int v) { Program.OffsetX = v; }).ChangesToast = true;
         AddSlider("Top/bottom distance", 258, 0, 300, " px", delegate { return Program.OffsetY; }, delegate(int v) { Program.OffsetY = v; }).ChangesToast = true;
         AddSlider("Notification opacity", 292, 30, 100, "%", delegate { return Program.Opacity; }, delegate(int v) { Program.Opacity = v; }).ChangesToast = true;
-        AddSlider("Window frost", 326, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
+        AddSlider("Notification frost", 326, 10, 90, "%", delegate { return Program.ToastFrost; }, delegate(int v) { Program.ToastFrost = v; }).ChangesToast = true;
+        AddSlider("Window frost", 360, 20, 90, "%", delegate { return Program.Frost; }, delegate(int v) { Program.Frost = v; });
 
-        AddToggle("Liquid glass notifications", 368, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
-        AddToggle("Click through, except the X", 404, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
-        AddToggle("Preview changes as you make them", 440, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
-        AddToggle("Start with Windows", 476, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
+        AddToggle("Liquid glass notifications", 402, delegate { return Program.Glass ? 1 : 0; }, delegate(int v) { Program.Glass = v == 1; }).ChangesToast = true;
+        AddToggle("Click through, except the X", 438, delegate { return Program.ClickThrough ? 1 : 0; }, delegate(int v) { Program.ClickThrough = v == 1; }).ChangesToast = true;
+        AddToggle("Preview changes as you make them", 474, delegate { return Program.Preview ? 1 : 0; }, delegate(int v) { Program.Preview = v == 1; });
+        AddToggle("Start with Windows", 510, delegate { return Program.StartsWithWindows() ? 1 : 0; }, delegate(int v) { Program.SetStartup(v == 1); });
 
-        AddToggle("Check for updates daily", 512, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
+        AddToggle("Check for updates daily", 546, delegate { return Program.AutoUpdate ? 1 : 0; }, delegate(int v) { Program.AutoUpdate = v == 1; });
 
-        Add(Kind.Button, "Send test", 24, 558, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
-        updateButton = Add(Kind.Button, "Check for updates", 206, 558, 170, 40, null, delegate { Program.CheckForUpdates(true); });
+        Add(Kind.Button, "Send test", 24, 592, 170, 40, null, delegate { Program.SendTest(); }).Primary = true;
+        updateButton = Add(Kind.Button, "Check for updates", 206, 592, 170, 40, null, delegate { Program.CheckForUpdates(true); });
     }
 
     Item Add(Kind kind, string text, float x, float y, float w, float h, Func<int> get, Action<int> set)

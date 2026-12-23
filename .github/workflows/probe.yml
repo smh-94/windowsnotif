@@ -3,7 +3,7 @@ on: { push: { branches: [glass-test] } }
 permissions: { contents: read }
 jobs:
   probe:
-    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-2025] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-11-arm, windows-2022] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     steps:
@@ -12,6 +12,8 @@ jobs:
         run: |
           reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications" /v ToastEnabled /t REG_DWORD /d 1 /f
           reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement" /v ScoobeSystemSettingEnabled /t REG_DWORD /d 0 /f
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f
+          reg add "HKCU\Software\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f
           Get-Process | Where-Object { $_.Name -match 'WWAHost|CloudExperienceHost|OOBE|SystemPropert' } | ForEach-Object { "STATE kill $($_.Name)"; Stop-Process $_ -Force -ErrorAction Continue }
           Get-Service Wpn* | ForEach-Object { "STATE svc $($_.Name) $($_.Status) $($_.StartType)"; Start-Service $_.Name -ErrorAction Continue }
           Stop-Process -Name explorer -Force -ErrorAction Continue
@@ -19,6 +21,8 @@ jobs:
           if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer }
           Start-Sleep 15
           Get-Process | Where-Object { $_.Name -match 'ShellExp|ShellHost|explorer|OOBE|CloudExp' } | ForEach-Object { "STATE proc $($_.Name)" }
+          Get-Process | Where-Object { $_.Name -match 'WWAHost|UserOOBE' } | Stop-Process -Force -ErrorAction Continue
+          Start-Sleep 5
           exit 0
       - shell: cmd
         run: |
