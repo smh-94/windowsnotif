@@ -786,7 +786,7 @@ class GlassToast : Form
         using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
         margin = (int)(14 * scale);
         bodyFont = new Font("Segoe UI", 14 * scale, GraphicsUnit.Pixel);
-        titleFont = new Font("Segoe UI Semibold", 14 * scale, GraphicsUnit.Pixel);
+        titleFont = new Font("Segoe UI", 14 * scale, FontStyle.Bold, GraphicsUnit.Pixel);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         // A layered window needs its opacity set before it can be left out of captures
         SetLayeredWindowAttributes(Handle, 0, 0, 2);
@@ -831,7 +831,9 @@ class GlassToast : Form
         growsDown = down;
         card = source;
         ResetContent();
-        alpha = 255; // it replaces glass that is already visible, so don't fade in
+        // It replaces glass that is already visible, so don't fade in
+        alpha = 255 * Program.Opacity / 100;
+        SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2);
         UpdateOpen(Program.ToastFrost / 100f, Program.Opacity);
     }
 
